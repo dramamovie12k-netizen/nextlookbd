@@ -1,0 +1,11 @@
+User-agent: *
+Disallow: /admin
+Disallow: /account
+Disallow: /cart
+Disallow: /checkout
+Disallow: /order-success
+Disallow: /lp-order-success
+Disallow: /api/auth/
+Disallow: /api/checkout
+Disallow: /api/rpc/
+Disallow: /api/functions/

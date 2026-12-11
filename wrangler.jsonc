@@ -1,20 +1,20 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "ehanshop",
+  "name": "nextlookbd",
   "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-01-01",
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "ehanshop",
-      "database_id": "8c06e5d8-73d4-4749-b006-85d50ab554dc",
+      "database_name": "nextlookbd",
+      "database_id": "ff03792d-7e0f-4f51-8cb9-434f0253bd35",
       "migrations_dir": "cloudflare/migrations"
     }
   ],
   "r2_buckets": [
     {
       "binding": "BUCKET",
-      "bucket_name": "ehanshop"
+      "bucket_name": "nextlookbd"
     }
   ]
 }

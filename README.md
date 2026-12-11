@@ -1,6 +1,4 @@
-# Ehanshop
-
-[Live storefront](https://ehanshop.pages.dev/)
+# NextlookBD
 
 ## Development
 
