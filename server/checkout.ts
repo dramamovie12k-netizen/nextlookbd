@@ -26,7 +26,8 @@ export async function checkout(env:Env, request:Request, input:Row, user:Identit
   const pageId=typeof input.sales_page_id==='string'?input.sales_page_id:'';
   let page:Row|null=null;
   if(pageId){const raw=await env.DB.prepare('SELECT * FROM sales_pages WHERE id=? AND is_active=1').bind(pageId).first<Row>();assert(raw,'Sales page is unavailable',404);page=hydrate('sales_pages',raw);}
-  const styles=(page?.template_styles||{}) as {products?:{ids?:string;multiple?:string}};
+  const styles=(page?.template_styles||{}) as {products?:{ids?:string;multiple?:string};checkout?:{ordersPaused?:string}};
+  assert(styles.checkout?.ordersPaused!=='1','Orders are paused for this sales page',409);
   const allowedIds=(styles.products?.ids||String(page?.product_id||'')).split(',').filter(Boolean);
   const multi=allowedIds.length>1;
   if(page&&multi&&styles.products?.multiple!=='1')assert(items.length===1,'Choose one product');

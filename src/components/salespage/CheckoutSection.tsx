@@ -36,6 +36,7 @@ interface CheckoutSectionProps {
 
 const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps) => {
   const checkoutDesign = getCheckoutDesign(page.template_styles?.checkout?.design);
+  const ordersPaused = page.template_styles?.checkout?.ordersPaused === "1";
   const checkoutColors = getCheckoutColorVariables(page.template_styles?.checkout);
   const checkoutColorClasses = Object.keys(checkoutColors).map(key => `checkout-color-${key.slice("--checkout-".length)}`);
   const text = (key: Parameters<typeof getCheckoutText>[1], fallback: string) => getCheckoutText(page.template_styles?.checkout, key, fallback);
@@ -297,6 +298,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (ordersPaused) return;
 
     if (!validatePhone(formData.phone)) {
        toast.error(text("orderPhoneInvalid", "সঠিক ফোন নম্বর দিন (১১ ডিজিট)"));
@@ -719,7 +721,9 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
           {renderSalesText(!productsBelowPayment && !productsBelowArea && variationBlock)}
  
           {/* Form - Compact */}
-          <form onSubmit={handleSubmit} className="checkout-form p-4 space-y-3">
+          <form onSubmit={handleSubmit} className="checkout-form p-4">
+            {ordersPaused && <p className="mb-3 rounded-lg bg-slate-100 p-3 text-sm text-slate-800" role="status">স্টক নিশ্চিত হলে অর্ডার নেওয়া শুরু হবে।</p>}
+            <fieldset disabled={ordersPaused} className="min-w-0 space-y-3">
             {/* Duplicate Order Block Alert */}
             {renderSalesText(isBlocked && (
               <DuplicateOrderBlockAlert
@@ -941,6 +945,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
               }
             </p>
             </div>
+            </fieldset>
           </form>
         </div>
       </motion.div>

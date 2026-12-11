@@ -2604,6 +2604,10 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
                       return (
                          <div className="p-3 bg-muted/30 space-y-3">
                            <Label className="text-sm font-medium">চেকআউট ডিজাইন</Label>
+                           <div className="flex items-center justify-between gap-3">
+                             <Label htmlFor="checkout-orders-paused">অর্ডার গ্রহণ স্থগিত রাখুন</Label>
+                             <Switch id="checkout-orders-paused" checked={formData.template_styles?.checkout?.ordersPaused === "1"} onCheckedChange={paused => setFormData(prev => ({ ...prev, template_styles: { ...prev.template_styles, checkout: { ...prev.template_styles?.checkout, ordersPaused: paused ? "1" : "0" } } }))} />
+                           </div>
                            <div className="grid grid-cols-2 gap-3 border-b pb-3">
                              {([['width', 'উইথ (%)', '100'], ['marginLeft', 'বাম মার্জিন (px)', '0'], ['marginRight', 'ডান মার্জিন (px)', '0']] as const).map(([key, label, placeholder]) => <div key={key}>
                                <Label htmlFor={`checkout-${key}`} className="text-xs">{label}</Label>

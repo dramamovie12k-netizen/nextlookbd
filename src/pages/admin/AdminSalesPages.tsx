@@ -6,6 +6,7 @@ import { useSalesPages, useDeleteSalesPage } from "@/hooks/useSalesPages";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -18,6 +19,7 @@ import { SalesPage } from "@/types/salesPage";
 import SimplifiedSalesPageEditor from "@/components/admin/SimplifiedSalesPageEditor";
 import { toast } from "sonner";
 import { getTemplate } from "@/lib/salesPageTemplates";
+import { SalesPageContent } from "@/pages/SalesPage";
 
 const AdminSalesPages = () => {
   const { data: salesPages, isLoading } = useSalesPages();
@@ -27,6 +29,7 @@ const AdminSalesPages = () => {
   const deleteMutation = useDeleteSalesPage();
   const [editorOpen, setEditorOpen] = useState(false);
   const [selectedPage, setSelectedPage] = useState<SalesPage | null>(null);
+  const [draftPreview, setDraftPreview] = useState<SalesPage | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [pageToDelete, setPageToDelete] = useState<string | null>(null);
 
@@ -51,7 +54,13 @@ const AdminSalesPages = () => {
     toast.success("Public link copied!");
   };
 
-  const previewPage = (slug: string) => window.open(`/lp/${slug}`, "_blank");
+  const previewPage = (page: SalesPage) => {
+    if (!page.is_active) {
+      setDraftPreview(page);
+      return;
+    }
+    window.open(`/lp/${page.slug}`, "_blank", "noopener,noreferrer");
+  };
 
   return (
     <AdminLayout title="Sales Pages">
@@ -140,7 +149,7 @@ const AdminSalesPages = () => {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon" onClick={() => previewPage(page.slug)} title="Preview"><Eye className="h-4 w-4" /></Button>
+                          <Button variant="ghost" size="icon" onClick={() => previewPage(page)} title={page.is_active ? "Preview" : "Preview draft"}><Eye className="h-4 w-4" /></Button>
                           <Button variant="ghost" size="icon" onClick={() => copyLink(page.slug)} title="Copy Link"><Copy className="h-4 w-4" /></Button>
                           <Button variant="ghost" size="icon" asChild title="Public Link"><a href={`/lp/${page.slug}`} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /></a></Button>
                           <Button variant="ghost" size="icon" onClick={() => handleEdit(page)} title="Edit"><Pencil className="h-4 w-4" /></Button>
@@ -160,6 +169,15 @@ const AdminSalesPages = () => {
       </div>
 
       <SimplifiedSalesPageEditor open={editorOpen} onOpenChange={setEditorOpen} salesPage={selectedPage} />
+
+      <Dialog open={Boolean(draftPreview)} onOpenChange={(open) => { if (!open) setDraftPreview(null); }}>
+        <DialogContent className="max-h-[92dvh] max-w-5xl gap-0 overflow-y-auto p-0" aria-describedby={undefined}>
+          <DialogTitle className="sticky top-0 z-10 border-b bg-background px-4 py-3 pr-12">
+            ড্রাফট প্রিভিউ
+          </DialogTitle>
+          {draftPreview && <SalesPageContent page={draftPreview} />}
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
