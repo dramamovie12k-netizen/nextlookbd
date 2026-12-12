@@ -1,6 +1,7 @@
 import { Env, Row, assert, ipAddress, json, now, randomToken, rateLimit, settings, sha256 } from './core';
 import { Identity, cookie } from './auth';
 import { hydrate, insertStatement } from './database';
+import { getMinimumOrderQuantity } from '../shared/salesOrderQuantity';
 export function phoneNumber(raw:unknown) {let d=String(raw||'').replace(/\D/g,'');if(d.length===13&&d.startsWith('88'))d=d.slice(2);return d;}
 const text = (v:unknown,maximum:number) => {assert(typeof v==='string'&&v.trim().length>0&&v.length<=maximum,'Invalid customer details');return v.trim();};
 const money = (v:unknown) => {const n=Number(v);assert(Number.isFinite(n)&&n>=0,'Invalid price');return n;};
@@ -26,12 +27,12 @@ export async function checkout(env:Env, request:Request, input:Row, user:Identit
   const pageId=typeof input.sales_page_id==='string'?input.sales_page_id:'';
   let page:Row|null=null;
   if(pageId){const raw=await env.DB.prepare('SELECT * FROM sales_pages WHERE id=? AND is_active=1').bind(pageId).first<Row>();assert(raw,'Sales page is unavailable',404);page=hydrate('sales_pages',raw);}
-  const styles=(page?.template_styles||{}) as {products?:{ids?:string;multiple?:string;minimumTwo?:string};checkout?:{ordersPaused?:string}};
+  const styles=(page?.template_styles||{}) as {products?:{ids?:string;multiple?:string;minimumTwo?:string;minimumQuantity?:string};checkout?:{ordersPaused?:string}};
   assert(styles.checkout?.ordersPaused!=='1','Orders are paused for this sales page',409);
   const allowedIds=(styles.products?.ids||String(page?.product_id||'')).split(',').filter(Boolean);
   const multi=allowedIds.length>1;
-  const minimumTwo=multi&&styles.products?.minimumTwo==='1';
-  if(page&&multi&&!minimumTwo&&styles.products?.multiple!=='1')assert(items.length===1,'Choose one product');
+  const minimumQuantity=multi?getMinimumOrderQuantity(styles.products):1;
+  if(page&&multi&&minimumQuantity===1&&styles.products?.multiple!=='1')assert(items.length===1,'Choose one product');
   assert(items.every(item=>item&&typeof item==='object'&&!Array.isArray(item)),'Invalid order item');
   const productIds=[...new Set(items.map(item=>item.product_id).filter(id=>id!==null&&id!==undefined))];
   assert(productIds.every(id=>typeof id==='string'&&id.length<=100),'Invalid product');
@@ -66,7 +67,8 @@ export async function checkout(env:Env, request:Request, input:Row, user:Identit
     shipping.push(product?.free_shipping?0:rate);
     lines.push({order_id:id,product_id:product?.id||null,product_name:name,product_price:price,quantity,variation_id:selected[0]?.id||null,variation_name:label||null});
   }
-  if(minimumTwo)assert(lines.reduce((total,line)=>total+Number(line.quantity),0)>=2,'অর্ডারের মোট পরিমাণ অন্তত ২টি হতে হবে');
+  if(minimumQuantity>1)assert(lines.reduce((total,line)=>total+Number(line.quantity),0)>=minimumQuantity,
+    `অর্ডারের মোট পরিমাণ অন্তত ${minimumQuantity.toLocaleString('bn-BD')}টি হতে হবে`);
   let shippingCost=Math.max(...shipping),discount=0;const couponCode=String(order.coupon_code||'').trim().toUpperCase();
   if(couponCode){
     const coupon=await env.DB.prepare('SELECT * FROM spin_entries WHERE coupon_code=? AND is_used=0').bind(couponCode).first<Row>();assert(coupon,'Coupon is invalid or already used',409);

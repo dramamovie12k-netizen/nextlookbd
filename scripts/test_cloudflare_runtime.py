@@ -240,6 +240,13 @@ assert database.execute('SELECT COUNT(*) FROM orders WHERE id=?',(minimum_order[
 same_product_order={**minimum_order,'id':str(uuid.uuid4()),'total_amount':260}
 assert guest.ok('checkout',{**minimum_payload,'order':same_product_order,'items':[{**items[0],'quantity':2}]})['total_amount']==260
 assert guest.ok('checkout',{**minimum_payload,'items':items+[{'product_id':free_id,'quantity':1}]})['total_amount']==160
+dbquery(admin,'sales_pages','update',values={
+    'template_styles':{'products':{'ids':f'{product},{free_id}','multiple':'1','minimumTwo':'1','minimumQuantity':'3'}},
+},filters=[eq('id',minimum_page)])
+three_unit_order={**minimum_order,'id':str(uuid.uuid4()),'total_amount':360}
+status,result=guest.request('checkout',{**minimum_payload,'order':three_unit_order,'items':[{**items[0],'quantity':2}]})
+assert status==400 and 'মোট পরিমাণ অন্তত ৩টি' in result['error']['message'],result
+assert guest.ok('checkout',{**minimum_payload,'order':three_unit_order,'items':[{**items[0],'quantity':3}]})['total_amount']==360
 report('sales page minimum counts total quantity across same or different linked products')
 periods={'today':'2000-01-01T00:00:00.000Z','week':'2000-01-01T00:00:00.000Z','month':'2000-01-01T00:00:00.000Z'}
 assert anonymous.request('rpc/admin_stats',periods)[0]==403

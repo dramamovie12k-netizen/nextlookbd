@@ -27,6 +27,7 @@ import { usePixelTracking } from "@/hooks/usePixelTracking";
 import { getCheckoutDesign, getCheckoutColorVariables, getCheckoutText } from "@/lib/checkoutDesigns";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
 import { checkoutSpacingStyle, hasCheckoutSpacing } from '@/lib/checkoutSpacing';
+import { getMinimumOrderQuantity } from '../../../shared/salesOrderQuantity';
 import { checkoutExtraFields, isCheckoutExtraFieldEnabled, enabledCheckoutExtraValues, checkoutExtraOrderData } from '@/lib/checkoutExtraFields';
 
 interface CheckoutSectionProps {
@@ -159,8 +160,8 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   // Multiple linked products
   const linkedIds = (page.template_styles?.products?.ids || "").split(",").filter(Boolean);
   const isMultiProduct = linkedIds.length > 1;
-  const minimumTwo = isMultiProduct && page.template_styles?.products?.minimumTwo === "1";
-  const allowMultiple = minimumTwo || page.template_styles?.products?.multiple === "1";
+  const minimumQuantity = isMultiProduct ? getMinimumOrderQuantity(page.template_styles?.products) : 1;
+  const allowMultiple = minimumQuantity > 1 || page.template_styles?.products?.multiple === "1";
   const { data: linkedProducts = [] } = useQuery({
     queryKey: ["sales-page-linked-products", linkedIds.join(",")],
     enabled: isMultiProduct,
@@ -237,7 +238,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
       }];
 
   const totalQuantity = orderItems.reduce((total, item) => total + item.quantity, 0);
-  const needsMoreProducts = minimumTwo && totalQuantity < 2;
+  const needsMoreProducts = totalQuantity < minimumQuantity;
 
   const shippingFor = (p: any) => {
     if (p?.free_shipping) return 0;
@@ -512,8 +513,8 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const productBlock = isMultiProduct ? (
           <div className={cn("checkout-product py-3 space-y-2", !productsBelowPayment && "px-4 border-b border-white/10")}>
             <p className="checkout-products-heading text-sm font-semibold text-white">{renderSalesText(text("productsHeading", "আপনার পছন্দের প্রোডাক্ট সিলেক্ট করুন"))}</p>
-            {minimumTwo && <p className="text-xs text-white/80" role="status">
-              অর্ডারের ন্যূনতম পরিমাণ ২টি। মোট পরিমাণ {totalQuantity.toLocaleString("bn-BD")}টি।
+            {minimumQuantity > 1 && <p className="text-xs text-white/80" role="status">
+              অর্ডারের ন্যূনতম পরিমাণ {minimumQuantity.toLocaleString("bn-BD")}টি। মোট পরিমাণ {totalQuantity.toLocaleString("bn-BD")}টি।
             </p>}
             {renderSalesText(linkedProducts.map((p: any) => {
               const selected = !!selectedQty[p.id];

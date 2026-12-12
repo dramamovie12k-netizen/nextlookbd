@@ -3,6 +3,7 @@ import SectionStepEditor from './SectionStepEditor';
 import ExtraSectionEditor from './ExtraSectionEditor';
 import type { ExtraSectionNumber } from '@/lib/extraSectionDesigns';
 import { useState, useEffect, useRef, type ReactNode } from "react";
+import { getMinimumOrderQuantity, maxMinimumOrderQuantity, parseMinimumOrderQuantity } from '../../../shared/salesOrderQuantity';
 
  import SalesPreviewViewport from "@/components/admin/SalesPreviewViewport";
  import { SalesPageContent } from "@/pages/SalesPage";
@@ -391,6 +392,11 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
    };
  
    const handleSubmit = async () => {
+     const minimum = formData.template_styles?.products?.minimumQuantity;
+     if (minimum !== undefined && parseMinimumOrderQuantity(minimum) === null) {
+       toast.error(`অর্ডারের ন্যূনতম পরিমাণ ১ থেকে ${maxMinimumOrderQuantity.toLocaleString("bn-BD")} পর্যন্ত পূর্ণসংখ্যা দিন।`);
+       return;
+     }
      const payload = {
        ...formData,
        product_id: formData.product_id || null,
@@ -661,7 +667,7 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
                 product_id: next[0] || "",
                 template_styles: {
                   ...prev.template_styles,
-                  products: { ...prev.template_styles?.products, ids: next.join(","), ...(next.length < 2 ? { minimumTwo: "0" } : {}) },
+                  products: { ...prev.template_styles?.products, ids: next.join(","), ...(next.length < 2 ? { minimumTwo: "0", minimumQuantity: "1" } : {}) },
                 },
               }));
               return (
@@ -686,23 +692,31 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
                       checked={linked.multiple === "1"}
                       onCheckedChange={(checked) => setFormData(prev => ({
                         ...prev,
-                        template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, multiple: checked ? "1" : "0", ...(!checked ? { minimumTwo: "0" } : {}) } },
+                        template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, multiple: checked ? "1" : "0", ...(!checked ? { minimumTwo: "0", minimumQuantity: "1" } : {}) } },
                       }))}
                       className="scale-75"
                     />
                     <Label className="text-xs">কাস্টমার একসাথে একাধিক প্রোডাক্ট অর্ডার করতে পারবে</Label>
                   </div>
-                  {ids.length >= 2 && linked.multiple === "1" && <div className="flex items-center gap-2">
-                    <Switch
-                      id="sales-page-minimum-two"
-                      checked={linked.minimumTwo === "1"}
-                      onCheckedChange={(checked) => setFormData(prev => ({
-                        ...prev,
-                        template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, minimumTwo: checked ? "1" : "0" } },
-                      }))}
-                      className="scale-75"
+                  {ids.length >= 2 && linked.multiple === "1" && <div className="flex flex-wrap items-center gap-2">
+                    <Label htmlFor="sales-page-minimum-quantity" className="text-xs">অর্ডারের ন্যূনতম পরিমাণ</Label>
+                    <Input
+                      id="sales-page-minimum-quantity"
+                      type="number"
+                      min={1}
+                      max={maxMinimumOrderQuantity}
+                      step={1}
+                      value={linked.minimumQuantity ?? String(getMinimumOrderQuantity(linked))}
+                      onChange={(event) => {
+                        const minimumQuantity = event.currentTarget.value;
+                        setFormData(prev => ({
+                          ...prev,
+                          template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, minimumQuantity } },
+                        }));
+                      }}
+                      className="h-8 w-24"
                     />
-                    <Label htmlFor="sales-page-minimum-two" className="text-xs">অর্ডারে মোট পরিমাণ ন্যূনতম ২টি</Label>
+                    <span className="text-xs text-muted-foreground">১ দিলে ১টি দিয়েই অর্ডার করা যাবে</span>
                   </div>}
                 </div>
               );
