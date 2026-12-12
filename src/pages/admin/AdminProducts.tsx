@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Search, Edit, Trash2, Loader2, Upload, X } from "lucide-react";
+import { Plus, Search, Edit, Trash2, Loader2, Upload, X, Copy } from "lucide-react";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +57,7 @@ const AdminProducts = () => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<any>(null);
   const [saving, setSaving] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -272,6 +273,21 @@ const AdminProducts = () => {
       toast.error(error.message || "সমস্যা হয়েছে");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDuplicate = async (productId: string) => {
+    setDuplicatingId(productId);
+    try {
+      const { error } = await api.rpc("duplicate_product", { product_id: productId });
+      if (error) throw error;
+      void queryClient.invalidateQueries({ queryKey: ["adminProducts"] });
+      void queryClient.invalidateQueries({ queryKey: ["products"] });
+      toast.success("প্রোডাক্টের কপি তৈরি হয়েছে");
+    } catch {
+      toast.error("প্রোডাক্ট ডুপ্লিকেট করা যায়নি");
+    } finally {
+      setDuplicatingId(null);
     }
   };
 
@@ -642,6 +658,10 @@ const AdminProducts = () => {
                       >
                         <Edit className="h-4 w-4 mr-1" />
                         এডিট
+                      </Button>
+                      <Button variant="outline" size="sm" aria-label="ডুপ্লিকেট" title="ডুপ্লিকেট" disabled={duplicatingId !== null} onClick={() => void handleDuplicate(product.id)}>
+                        {duplicatingId === product.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}
+                        <span className="hidden sm:inline">ডুপ্লিকেট</span>
                       </Button>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>

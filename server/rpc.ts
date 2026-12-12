@@ -9,6 +9,30 @@ export async function rpc(env:Env,request:Request,name:string,input:Row,user:Ide
     if(input._user_id===user.id)return user.roles.includes(String(input._role));
     return !!await env.DB.prepare('SELECT id FROM user_roles WHERE user_id=? AND role=?').bind(String(input._user_id),String(input._role)).first();
   }
+  if (name === 'duplicate_product') {
+    assert(admin(user), 'Administrator access required', 403);
+    const productId = input.product_id;
+    assert(typeof productId === 'string' && productId.length > 0 && productId.length <= 100, 'Invalid product ID');
+    const copyId = crypto.randomUUID();
+    const [copy] = await env.DB.batch<Row>([
+      env.DB.prepare(`INSERT INTO products (
+        id,slug,name,name_bn,category_id,catalog_id,description,description_bn,short_description,short_description_bn,
+        price,original_price,cost_price,image_url,images,review_images,video_url,free_shipping,shipping_inside_dhaka,
+        shipping_outside_dhaka,stock,low_stock_threshold,has_variations,variation_type,is_featured,is_new
+      ) SELECT ?,slug || '-copy-' || ?,name,name_bn,category_id,catalog_id,description,
+        description_bn,short_description,short_description_bn,price,original_price,cost_price,image_url,
+        images,review_images,video_url,free_shipping,shipping_inside_dhaka,shipping_outside_dhaka,stock,
+        low_stock_threshold,has_variations,variation_type,is_featured,is_new
+      FROM products WHERE id=? RETURNING id`).bind(copyId,copyId,productId),
+      env.DB.prepare(`INSERT INTO product_variations (
+        product_id,group_name,variation_name,variation_type,image_url,is_default,price,sort_order,stock
+      ) SELECT ?,group_name,variation_name,variation_type,image_url,is_default,price,sort_order,stock
+      FROM product_variations WHERE product_id=?`).bind(copyId,productId),
+    ]);
+    const product = copy.results[0];
+    assert(product, 'Product not found', 404);
+    return product;
+  }
   if (name === 'adjust_stock') {
     assert(admin(user), 'Administrator access required', 403);
     const productId = String(input.product_id ?? '');

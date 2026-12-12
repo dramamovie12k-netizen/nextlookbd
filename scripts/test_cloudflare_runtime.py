@@ -266,6 +266,25 @@ assert user.ok('auth/session')['user'] is None
 assert anonymous.request('auth/recover',{'email':email,'password':password,'recovery_code':registered['recovery_code']})[0]==401
 user.ok('auth/login',{'email':email,'password':password})
 report('logout, login, one-time recovery code rotation and session revocation')
+dbquery(admin,'products','update',values={'stock':50,'images':['/media/product.jpg'],'shipping_inside_dhaka':0},filters=[eq('id',product)])
+dbquery(admin,'product_variations','update',values={'stock':12},filters=[eq('product_id',product)])
+duplicate={'product_id':product}
+assert anonymous.request('rpc/duplicate_product',duplicate)[0]==403
+assert moderator.request('rpc/duplicate_product',duplicate)[0]==403
+assert admin.request('rpc/duplicate_product',{'product_id':'missing'})[0]==404
+copies=[admin.ok('rpc/duplicate_product',duplicate)['id'] for _ in range(2)]
+assert len(set([product,*copies]))==3
+columns='name,name_bn,price,stock,category_id,images,shipping_inside_dhaka'
+source=database.execute(f'SELECT {columns} FROM products WHERE id=?',(product,)).fetchone()
+variation_columns='variation_name,group_name,price,stock'
+source_variations=database.execute(f'SELECT {variation_columns} FROM product_variations WHERE product_id=? ORDER BY group_name',(product,)).fetchall()
+assert len(source_variations)==2
+for copy in copies:
+    assert database.execute(f'SELECT {columns} FROM products WHERE id=?',(copy,)).fetchone()==source
+    assert database.execute(f'SELECT {variation_columns} FROM product_variations WHERE product_id=? ORDER BY group_name',(copy,)).fetchall()==source_variations
+    assert database.execute('SELECT COUNT(*) FROM product_reviews WHERE product_id=?',(copy,)).fetchone()[0]==0
+assert len({database.execute('SELECT slug FROM products WHERE id=?',(item,)).fetchone()[0] for item in [product,*copies]})==3
+report('admin product duplication preserves catalog fields and variation stock with independent IDs and slugs')
 assert database.execute('PRAGMA foreign_key_check').fetchall()==[]
 database.close()
 print('All local Pages runtime checks passed. No remote data was used.')
