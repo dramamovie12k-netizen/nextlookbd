@@ -468,7 +468,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
     </div>
   );
 
-  const renderVariations = (id: string, nested = false) => {
+  const renderVariations = (id: string, label?: string) => {
     const query = variationsByProduct.get(id);
     if (!query) return null;
     if (query.isError && !query.data) return <div className="px-4 py-2 text-sm text-white/80">
@@ -477,21 +477,33 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
     if (query.isPending) return <p role="status" className="px-4 py-2 text-sm text-white/80">ভ্যারিয়েশন লোড হচ্ছে…</p>;
     const variations = query.data ?? [];
     return variations.length > 0 ? (
-               <div className={cn("checkout-variation px-4 py-3", !nested && "border-b border-white/10")}>
-               <VariationSelector
-                 variations={variations}
-                 variationType={variations[0]?.variation_type || "size"}
-                 selected={selectionFor(id)}
-                 onSelect={selection => setVariationChoices(previous => ({ ...previous, [id]: selection }))}
-                 primaryColor={page.primary_color}
-                 accentColor={page.accent_color}
-                 priceUnit={page.price_unit}
-                  labels={{ size: text("variationSize", "সাইজ বাছুন"), color: text("variationColor", "রঙ বাছুন"), pack: text("variationPack", "প্যাক বাছুন"), custom: text("variationCustom", "অপশন বাছুন") }}
-               />
-             </div>
+      <div className="checkout-variation px-4 py-3 border-b border-white/10">
+        {label && <p className="mb-2 text-sm font-semibold text-white">{renderSalesText(label)}</p>}
+        <VariationSelector
+          variations={variations}
+          variationType={variations[0]?.variation_type || "size"}
+          selected={selectionFor(id)}
+          onSelect={selection => setVariationChoices(previous => ({ ...previous, [id]: selection }))}
+          primaryColor={page.primary_color}
+          accentColor={page.accent_color}
+          priceUnit={page.price_unit}
+          labels={{
+            size: text("variationSize", "সাইজ বাছুন"),
+            color: text("variationColor", "রঙ বাছুন"),
+            pack: text("variationPack", "প্যাক বাছুন"),
+            custom: text("variationCustom", "অপশন বাছুন"),
+          }}
+        />
+      </div>
     ) : null;
   };
-  const variationBlock = !isMultiProduct && page.product_id ? renderVariations(page.product_id) : null;
+  const variationBlock = isMultiProduct
+    ? linkedProducts.filter(p => selectedQty[p.id]).map(p => (
+        <Fragment key={p.id}>
+          {renderVariations(p.id, selectedProductIds.length > 1 ? productLabel(p) : undefined)}
+        </Fragment>
+      ))
+    : page.product_id ? renderVariations(page.product_id) : null;
 
   const productBlock = isMultiProduct ? (
           <div className={cn("checkout-product py-3 space-y-2", !productsBelowPayment && "px-4 border-b border-white/10")}>
@@ -501,38 +513,36 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
               const img = p.image_url || p.images?.[0];
               const price = selectionPrice(selectionFor(p.id), Number(p.price));
               return (
-                <Fragment key={p.id}>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    data-selected={selected}
-                    onClick={() => toggleProduct(p.id)}
-                    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleProduct(p.id); } }}
-                    className="flex items-center gap-3 rounded-lg p-2 cursor-pointer transition-all"
-                    style={{ border: `2px solid ${selected ? page.accent_color : "rgba(255,255,255,0.15)"}` }}
+                <div
+                  key={p.id}
+                  role="button"
+                  tabIndex={0}
+                  data-selected={selected}
+                  onClick={() => toggleProduct(p.id)}
+                  onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleProduct(p.id); } }}
+                  className="flex items-center gap-3 rounded-lg p-2 cursor-pointer transition-all"
+                  style={{ border: `2px solid ${selected ? page.accent_color : "rgba(255,255,255,0.15)"}` }}
+                >
+                  <span
+                    className={cn("w-5 h-5 flex-shrink-0 flex items-center justify-center border-2", allowMultiple ? "rounded" : "rounded-full")}
+                    style={{ borderColor: selected ? page.accent_color : "rgba(255,255,255,0.4)", background: selected ? page.accent_color : "transparent" }}
                   >
-                    <span
-                      className={cn("w-5 h-5 flex-shrink-0 flex items-center justify-center border-2", allowMultiple ? "rounded" : "rounded-full")}
-                      style={{ borderColor: selected ? page.accent_color : "rgba(255,255,255,0.4)", background: selected ? page.accent_color : "transparent" }}
-                    >
-                      {renderSalesText(selected && <Check className="h-3 w-3 text-white" />)}
-                    </span>
-                    {renderSalesText(img && <img src={imageVariant(img,384)} loading="lazy" decoding="async" alt={salesPlainText(productLabel(p))} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />)}
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="checkout-product-name break-words text-sm font-medium leading-snug text-white">{renderSalesText(productLabel(p))}</p>
-                      <div className="grid grid-cols-[minmax(0,max-content)_max-content] items-center gap-x-3">
-                        <div className="flex flex-wrap items-center gap-x-2">
-                          <p className="checkout-price text-base font-bold" style={{ color: page.accent_color }}>{renderSalesText(page.price_unit)}{renderSalesText(price)}</p>
-                          {renderSalesText(p.original_price && Number(p.original_price) > price && (
-                            <span className="checkout-old-price text-xs text-white/50 line-through">{renderSalesText(page.price_unit)}{renderSalesText(p.original_price)}</span>
-                          ))}
-                        </div>
-                        {selected && renderQuantity(selectedQty[p.id], (delta) => changeQty(p.id, delta))}
+                    {renderSalesText(selected && <Check className="h-3 w-3 text-white" />)}
+                  </span>
+                  {renderSalesText(img && <img src={imageVariant(img,384)} loading="lazy" decoding="async" alt={salesPlainText(productLabel(p))} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />)}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="checkout-product-name break-words text-sm font-medium leading-snug text-white">{renderSalesText(productLabel(p))}</p>
+                    <div className="grid grid-cols-[minmax(0,max-content)_max-content] items-center gap-x-3">
+                      <div className="flex flex-wrap items-center gap-x-2">
+                        <p className="checkout-price text-base font-bold" style={{ color: page.accent_color }}>{renderSalesText(page.price_unit)}{renderSalesText(price)}</p>
+                        {renderSalesText(p.original_price && Number(p.original_price) > price && (
+                          <span className="checkout-old-price text-xs text-white/50 line-through">{renderSalesText(page.price_unit)}{renderSalesText(p.original_price)}</span>
+                        ))}
                       </div>
+                      {selected && renderQuantity(selectedQty[p.id], (delta) => changeQty(p.id, delta))}
                     </div>
                   </div>
-                  {selected && renderVariations(p.id, true)}
-                </Fragment>
+                </div>
               );
             }))}
           </div>

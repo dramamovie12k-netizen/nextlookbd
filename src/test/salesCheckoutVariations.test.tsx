@@ -64,6 +64,12 @@ test("renders selected products' own options and submits each selection with its
   const whiteCard = screen.getByRole("button", { name: /White shirt/ });
   expect(within(blackCard).getByText("৳550")).toBeTruthy();
   expect(within(whiteCard).getByText("৳660")).toBeTruthy();
+  const nameField = screen.getByLabelText("আপনার নাম");
+  for (const label of [/Black Large/, /White Large/]) {
+    const option = screen.getByRole("button", { name: label });
+    expect(whiteCard.compareDocumentPosition(option)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(option.compareDocumentPosition(nameField)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  }
   fireEvent.change(screen.getByLabelText("মোবাইল নম্বর"), { target: { value: "01712345678" } });
   fireEvent.submit(screen.getByRole("button", { name: /অর্ডার কনফার্ম করুন/ }).closest("form")!);
   await waitFor(() => expect(checkout).toHaveBeenCalledWith(expect.objectContaining({
