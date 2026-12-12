@@ -702,7 +702,7 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
                       }))}
                       className="scale-75"
                     />
-                    <Label htmlFor="sales-page-minimum-two" className="text-xs">অর্ডারে ন্যূনতম ২টি আলাদা প্রোডাক্ট বাধ্যতামূলক</Label>
+                    <Label htmlFor="sales-page-minimum-two" className="text-xs">অর্ডারে মোট পরিমাণ ন্যূনতম ২টি</Label>
                   </div>}
                 </div>
               );

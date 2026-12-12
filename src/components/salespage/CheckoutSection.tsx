@@ -202,7 +202,6 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const selectedVariations = page.product_id ? selectionFor(page.product_id) : [];
   const variationsUnavailable = variationQueries.some(query => query.data === undefined);
   const productsUnavailable = isMultiProduct && selectedProductIds.length === 0;
-  const needsMoreProducts = minimumTwo && selectedProductIds.length < 2;
 
   const unitPrice = selectionPrice(selectedVariations, product?.price ?? page.offer_price);
   const originalPrice = product?.original_price || null;
@@ -236,6 +235,9 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
         variation_ids: selectedVariations.map(v => v.id),
         variation_name: selectedVariations.length > 0 ? selectionLabel(selectedVariations) : null,
       }];
+
+  const totalQuantity = orderItems.reduce((total, item) => total + item.quantity, 0);
+  const needsMoreProducts = minimumTwo && totalQuantity < 2;
 
   const shippingFor = (p: any) => {
     if (p?.free_shipping) return 0;
@@ -511,7 +513,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
           <div className={cn("checkout-product py-3 space-y-2", !productsBelowPayment && "px-4 border-b border-white/10")}>
             <p className="checkout-products-heading text-sm font-semibold text-white">{renderSalesText(text("productsHeading", "আপনার পছন্দের প্রোডাক্ট সিলেক্ট করুন"))}</p>
             {minimumTwo && <p className="text-xs text-white/80" role="status">
-              অন্তত ২টি আলাদা পণ্য বাছুন। বাছাই করেছেন {selectedProductIds.length.toLocaleString("bn-BD")}টি।
+              অর্ডারের ন্যূনতম পরিমাণ ২টি। মোট পরিমাণ {totalQuantity.toLocaleString("bn-BD")}টি।
             </p>}
             {renderSalesText(linkedProducts.map((p: any) => {
               const selected = !!selectedQty[p.id];

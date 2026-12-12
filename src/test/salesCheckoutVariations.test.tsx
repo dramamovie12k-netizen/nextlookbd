@@ -61,8 +61,9 @@ test("renders selected products' own options and submits each selection with its
   const submit = screen.getByRole("button", { name: /অর্ডার কনফার্ম করুন/ });
   expect(submit).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "পরিমাণ বাড়ান" }));
-  expect(submit).toBeDisabled();
+  expect(submit).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "পরিমাণ কমান" }));
+  expect(submit).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: /White shirt/ }));
   fireEvent.click(await screen.findByRole("button", { name: /White Large/ }));
   expect(submit).toBeEnabled();

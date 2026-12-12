@@ -234,12 +234,13 @@ dbquery(admin,'sales_pages','insert',values={
 })
 minimum_order={**order,'id':str(uuid.uuid4())}
 minimum_payload={'order':minimum_order,'sales_page_id':minimum_page}
-for invalid in ([{'product_id':product,'quantity':2}],items*2):
-    status,result=guest.request('checkout',{**minimum_payload,'items':invalid})
-    assert status==400 and '২টি আলাদা পণ্য' in result['error']['message'],result
+status,result=guest.request('checkout',{**minimum_payload,'items':items})
+assert status==400 and 'মোট পরিমাণ অন্তত ২টি' in result['error']['message'],result
 assert database.execute('SELECT COUNT(*) FROM orders WHERE id=?',(minimum_order['id'],)).fetchone()[0]==0
+same_product_order={**minimum_order,'id':str(uuid.uuid4()),'total_amount':260}
+assert guest.ok('checkout',{**minimum_payload,'order':same_product_order,'items':[{**items[0],'quantity':2}]})['total_amount']==260
 assert guest.ok('checkout',{**minimum_payload,'items':items+[{'product_id':free_id,'quantity':1}]})['total_amount']==160
-report('sales page minimum requires two distinct linked products')
+report('sales page minimum counts total quantity across same or different linked products')
 periods={'today':'2000-01-01T00:00:00.000Z','week':'2000-01-01T00:00:00.000Z','month':'2000-01-01T00:00:00.000Z'}
 assert anonymous.request('rpc/admin_stats',periods)[0]==403
 stats=admin.ok('rpc/admin_stats',periods)
