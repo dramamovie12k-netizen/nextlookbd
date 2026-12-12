@@ -2,8 +2,8 @@ import { imageVariant } from "@/lib/responsiveImage";
 import { persistUser } from "@/lib/fbTracking";
 import { salesPlainText } from '@/lib/salesRichText';
 import { renderSalesText } from '@/components/salespage/SalesRichText';
-import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { Fragment, useState, useEffect } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,8 @@ import { toast } from "sonner";
 import { CheckCircle, Minus, Plus, MapPin, Truck, Wallet, CreditCard, AlertCircle, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import VariationSelector from "./VariationSelector";
-import { selectionPrice, selectionLabel } from "@/lib/variationGroups";
- import { useProductVariations } from "@/hooks/useProductVariations";
+import { defaultSelection, groupVariations, selectionPrice, selectionLabel } from "@/lib/variationGroups";
+ import { productVariationQuery } from "@/hooks/useProductVariations";
 import { useDuplicateOrderBlock } from "@/hooks/useDuplicateOrderBlock";
 import DuplicateOrderBlockAlert from "@/components/checkout/DuplicateOrderBlockAlert";
 import CouponField from "@/components/checkout/CouponField";
@@ -55,7 +55,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const [onlineProvider, setOnlineProvider] = useState("bkash");
   const [senderNumber, setSenderNumber] = useState("");
   const [transactionId, setTransactionId] = useState("");
-   const [selectedVariations, setSelectedVariations] = useState<ProductVariation[]>([]);
+   const [variationChoices, setVariationChoices] = useState<Record<string, ProductVariation[]>>({});
   const [isBlocked, setIsBlocked] = useState(false);
   const [blockInfo, setBlockInfo] = useState({ remainingMinutes: 0, message: "", whatsappNumber: "" });
   const [phoneValidation, setPhoneValidation] = useState<{ isValid: boolean; message: string } | null>(null);
@@ -81,7 +81,6 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
     localStorage.getItem("session_id") || crypto.randomUUID()
   );
 
-   const { data: variations = [] } = useProductVariations(page.product_id);
   const { checkBlockStatus, markOrderPlaced } = useDuplicateOrderBlock();
  
   // Save session ID to localStorage
@@ -157,19 +156,6 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const isDhaka = formData.city === "ঢাকার ভিতরে";
   const product = page.products;
    
-   // Use summed variation prices if selected, otherwise use product price
-   const unitPrice = selectedVariations.length > 0
-     ? selectionPrice(selectedVariations, product?.price ?? page.offer_price)
-     : (product?.price ?? page.offer_price);
-   
-   // Get original price for discount calculation
-   const originalPrice = product?.original_price || null;
-   
-   // Calculate discount percentage
-   const discountPercentage = originalPrice && originalPrice > unitPrice 
-     ? Math.round(((originalPrice - unitPrice) / originalPrice) * 100)
-     : 0;
-
   // Multiple linked products
   const linkedIds = (page.template_styles?.products?.ids || "").split(",").filter(Boolean);
   const allowMultiple = page.template_styles?.products?.multiple === "1";
@@ -200,18 +186,41 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   });
   const changeQty = (id: string, delta: number) => setSelectedQty(prev => prev[id] ? { ...prev, [id]: Math.max(1, prev[id] + delta) } : prev);
 
+  const selectedProductIds = isMultiProduct
+    ? linkedProducts.filter(p => selectedQty[p.id]).map(p => String(p.id))
+    : page.product_id ? [page.product_id] : [];
+  const variationQueries = useQueries({ queries: selectedProductIds.map(productVariationQuery) });
+  const variationsByProduct = new Map(selectedProductIds.map((id, index) => [id, variationQueries[index]]));
+  const selectionFor = (id: string) => {
+    const groups = groupVariations(variationsByProduct.get(id)?.data ?? []);
+    const chosen = variationChoices[id] ?? [];
+    return defaultSelection(groups).map((fallback, index) =>
+      groups[index].options.find(option => chosen.some(choice => choice.id === option.id)) ?? fallback
+    );
+  };
+  const selectedVariations = page.product_id ? selectionFor(page.product_id) : [];
+  const variationsUnavailable = variationQueries.some(query => query.data === undefined);
+  const productsUnavailable = isMultiProduct && selectedProductIds.length === 0;
+
+  const unitPrice = selectionPrice(selectedVariations, product?.price ?? page.offer_price);
+  const originalPrice = product?.original_price || null;
+  const discountPercentage = originalPrice && originalPrice > unitPrice
+    ? Math.round(((originalPrice - unitPrice) / originalPrice) * 100)
+    : 0;
+
   const productLabel = (p: any) => p?.name_bn || p?.name || page.offer_details || page.title;
-  const orderItems = isMultiProduct && linkedProducts.length
+  const orderItems = isMultiProduct
     ? linkedProducts.filter(p => selectedQty[p.id]).map(p => {
-        const variationsForItem = p.id === page.product_id ? selectedVariations : [];
+        const variationsForItem = selectionFor(p.id);
         const variationLabel = selectionLabel(variationsForItem);
         return {
           product: p,
           product_id: p.id,
           product_name: variationLabel ? `${productLabel(p)} (${variationLabel})` : productLabel(p),
-          price: variationsForItem.length > 0 ? selectionPrice(variationsForItem, Number(p.price)) : Number(p.price),
+          price: selectionPrice(variationsForItem, Number(p.price)),
           quantity: selectedQty[p.id],
           variation_id: variationsForItem[0]?.id || null,
+          variation_ids: variationsForItem.map(v => v.id),
           variation_name: variationLabel || null,
         };
       })
@@ -222,9 +231,9 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
         price: unitPrice,
         quantity,
         variation_id: selectedVariations[0]?.id || null,
+        variation_ids: selectedVariations.map(v => v.id),
         variation_name: selectedVariations.length > 0 ? selectionLabel(selectedVariations) : null,
       }];
-  const showVariations = !isMultiProduct || !!selectedQty[page.product_id || ""];
 
   const shippingFor = (p: any) => {
     if (p?.free_shipping) return 0;
@@ -242,7 +251,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   // Abandoned cart tracking - save when phone is valid
   const saveAbandonedCart = useCallback(async (phone: string) => {
     const normalizedPhone = normalizePhone(phone);
-    if (!normalizedPhone || normalizedPhone.length !== 11 || orderItems.length === 0) return;
+    if (variationsUnavailable || !normalizedPhone || normalizedPhone.length !== 11 || orderItems.length === 0) return;
 
     const cartData = {
       items: orderItems.map(i => ({ product_id: i.product_id, product_name: i.product_name, price: i.price, quantity: i.quantity })),
@@ -271,7 +280,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
     } catch (error) {
       console.error("Error saving abandoned cart:", error);
     }
-  }, [JSON.stringify(orderItems.map(i => [i.product_id, i.price, i.quantity])), page.title, total, formData, user?.id, page.template_styles?.checkout]);
+  }, [JSON.stringify(orderItems.map(i => [i.product_id, i.price, i.quantity])), page.title, total, formData, user?.id, page.template_styles?.checkout, variationsUnavailable]);
 
   // Effect to save abandoned cart when phone changes
   useEffect(() => {
@@ -298,7 +307,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (ordersPaused) return;
+    if (ordersPaused || variationsUnavailable || productsUnavailable) return;
 
     if (!validatePhone(formData.phone)) {
        toast.error(text("orderPhoneInvalid", "সঠিক ফোন নম্বর দিন (১১ ডিজিট)"));
@@ -363,7 +372,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
         items: orderItems.map(i => ({
           product_id: i.product_id,
           quantity: i.quantity,
-          variation_ids: i.product_id === page.product_id ? selectedVariations.map(v => v.id) : [],
+          variation_ids: i.variation_ids,
         })),
       });
       if (orderError) throw orderError;
@@ -459,43 +468,71 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
     </div>
   );
 
-  const productBlock = isMultiProduct && linkedProducts.length > 0 ? (
+  const renderVariations = (id: string, nested = false) => {
+    const query = variationsByProduct.get(id);
+    if (!query) return null;
+    if (query.isError && !query.data) return <div className="px-4 py-2 text-sm text-white/80">
+      ভ্যারিয়েশন লোড হয়নি। <Button type="button" size="sm" variant="outline" onClick={() => void query.refetch()}>আবার চেষ্টা করুন</Button>
+    </div>;
+    if (query.isPending) return <p role="status" className="px-4 py-2 text-sm text-white/80">ভ্যারিয়েশন লোড হচ্ছে…</p>;
+    const variations = query.data ?? [];
+    return variations.length > 0 ? (
+               <div className={cn("checkout-variation px-4 py-3", !nested && "border-b border-white/10")}>
+               <VariationSelector
+                 variations={variations}
+                 variationType={variations[0]?.variation_type || "size"}
+                 selected={selectionFor(id)}
+                 onSelect={selection => setVariationChoices(previous => ({ ...previous, [id]: selection }))}
+                 primaryColor={page.primary_color}
+                 accentColor={page.accent_color}
+                 priceUnit={page.price_unit}
+                  labels={{ size: text("variationSize", "সাইজ বাছুন"), color: text("variationColor", "রঙ বাছুন"), pack: text("variationPack", "প্যাক বাছুন"), custom: text("variationCustom", "অপশন বাছুন") }}
+               />
+             </div>
+    ) : null;
+  };
+  const variationBlock = !isMultiProduct && page.product_id ? renderVariations(page.product_id) : null;
+
+  const productBlock = isMultiProduct ? (
           <div className={cn("checkout-product py-3 space-y-2", !productsBelowPayment && "px-4 border-b border-white/10")}>
             <p className="checkout-products-heading text-sm font-semibold text-white">{renderSalesText(text("productsHeading", "আপনার পছন্দের প্রোডাক্ট সিলেক্ট করুন"))}</p>
             {renderSalesText(linkedProducts.map((p: any) => {
               const selected = !!selectedQty[p.id];
               const img = p.image_url || p.images?.[0];
+              const price = selectionPrice(selectionFor(p.id), Number(p.price));
               return (
-                <div
-                  key={p.id}
-                  role="button"
-                  tabIndex={0}
-                  data-selected={selected}
-                  onClick={() => toggleProduct(p.id)}
-                  onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleProduct(p.id); } }}
-                  className="flex items-center gap-3 rounded-lg p-2 cursor-pointer transition-all"
-                  style={{ border: `2px solid ${selected ? page.accent_color : "rgba(255,255,255,0.15)"}` }}
-                >
-                  <span
-                    className={cn("w-5 h-5 flex-shrink-0 flex items-center justify-center border-2", allowMultiple ? "rounded" : "rounded-full")}
-                    style={{ borderColor: selected ? page.accent_color : "rgba(255,255,255,0.4)", background: selected ? page.accent_color : "transparent" }}
+                <Fragment key={p.id}>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-selected={selected}
+                    onClick={() => toggleProduct(p.id)}
+                    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleProduct(p.id); } }}
+                    className="flex items-center gap-3 rounded-lg p-2 cursor-pointer transition-all"
+                    style={{ border: `2px solid ${selected ? page.accent_color : "rgba(255,255,255,0.15)"}` }}
                   >
-                    {renderSalesText(selected && <Check className="h-3 w-3 text-white" />)}
-                  </span>
-                  {renderSalesText(img && <img src={imageVariant(img,384)} loading="lazy" decoding="async" alt={salesPlainText(productLabel(p))} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />)}
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="checkout-product-name break-words text-sm font-medium leading-snug text-white">{renderSalesText(productLabel(p))}</p>
-                    <div className="grid grid-cols-[minmax(0,max-content)_max-content] items-center gap-x-3">
-                      <div className="flex flex-wrap items-center gap-x-2">
-                        <p className="checkout-price text-base font-bold" style={{ color: page.accent_color }}>{renderSalesText(page.price_unit)}{renderSalesText(p.price)}</p>
-                        {renderSalesText(p.original_price && Number(p.original_price) > Number(p.price) && (
-                          <span className="checkout-old-price text-xs text-white/50 line-through">{renderSalesText(page.price_unit)}{renderSalesText(p.original_price)}</span>
-                        ))}
+                    <span
+                      className={cn("w-5 h-5 flex-shrink-0 flex items-center justify-center border-2", allowMultiple ? "rounded" : "rounded-full")}
+                      style={{ borderColor: selected ? page.accent_color : "rgba(255,255,255,0.4)", background: selected ? page.accent_color : "transparent" }}
+                    >
+                      {renderSalesText(selected && <Check className="h-3 w-3 text-white" />)}
+                    </span>
+                    {renderSalesText(img && <img src={imageVariant(img,384)} loading="lazy" decoding="async" alt={salesPlainText(productLabel(p))} className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />)}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="checkout-product-name break-words text-sm font-medium leading-snug text-white">{renderSalesText(productLabel(p))}</p>
+                      <div className="grid grid-cols-[minmax(0,max-content)_max-content] items-center gap-x-3">
+                        <div className="flex flex-wrap items-center gap-x-2">
+                          <p className="checkout-price text-base font-bold" style={{ color: page.accent_color }}>{renderSalesText(page.price_unit)}{renderSalesText(price)}</p>
+                          {renderSalesText(p.original_price && Number(p.original_price) > price && (
+                            <span className="checkout-old-price text-xs text-white/50 line-through">{renderSalesText(page.price_unit)}{renderSalesText(p.original_price)}</span>
+                          ))}
+                        </div>
+                        {selected && renderQuantity(selectedQty[p.id], (delta) => changeQty(p.id, delta))}
                       </div>
-                      {selected && renderQuantity(selectedQty[p.id], (delta) => changeQty(p.id, delta))}
                     </div>
                   </div>
-                </div>
+                  {selected && renderVariations(p.id, true)}
+                </Fragment>
               );
             }))}
           </div>
@@ -543,21 +580,6 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
             </div>
           </div>
   );
-
-  const variationBlock = showVariations && variations.length > 0 ? (
-               <div className="checkout-variation px-4 py-3 border-b border-white/10">
-               <VariationSelector
-                 variations={variations}
-                 variationType={variations[0]?.variation_type || "size"}
-                 selected={selectedVariations}
-                 onSelect={setSelectedVariations}
-                 primaryColor={page.primary_color}
-                 accentColor={page.accent_color}
-                 priceUnit={page.price_unit}
-                  labels={{ size: text("variationSize", "সাইজ বাছুন"), color: text("variationColor", "রঙ বাছুন"), pack: text("variationPack", "প্যাক বাছুন"), custom: text("variationCustom", "অপশন বাছুন") }}
-               />
-             </div>
-  ) : null;
 
   // Payment method block — in the minimal design (02) it renders below the coupon field
   const paymentSection = (
@@ -917,7 +939,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
             {/* Submit Button */}
             <Button
               type="submit"
-              disabled={isSubmitting || isBlocked}
+              disabled={isSubmitting || isBlocked || variationsUnavailable || productsUnavailable}
                className="checkout-submit w-full h-11 text-sm font-bold rounded-xl transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] text-white"
               style={{ 
                 background: `linear-gradient(135deg, ${page.primary_color}, ${page.accent_color})`,

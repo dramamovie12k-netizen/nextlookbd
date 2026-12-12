@@ -2,8 +2,7 @@
  import { api } from "@/integrations/cloudflare/client";
  import { ProductVariation } from "@/types";
  
- export const useProductVariations = (productId: string | null) => {
-   return useQuery({
+ export const productVariationQuery = (productId: string | null) => ({
      queryKey: ["productVariations", productId],
      staleTime: 3 * 60 * 1000,
      queryFn: async () => {
@@ -19,8 +18,10 @@
        return data as ProductVariation[];
      },
      enabled: !!productId,
-   });
- };
+ });
+
+ export const useProductVariations = (productId: string | null) =>
+   useQuery(productVariationQuery(productId));
  
  export interface VariationOptionInput {
    variation_name: string;

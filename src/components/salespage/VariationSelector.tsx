@@ -1,8 +1,7 @@
 import { renderSalesText } from '@/components/salespage/SalesRichText';
- import { useState, useEffect } from "react";
  import { cn } from "@/lib/utils";
  import { ProductVariation } from "@/types";
- import { groupVariations, defaultSelection } from "@/lib/variationGroups";
+ import { groupVariations } from "@/lib/variationGroups";
  
  interface VariationSelectorProps {
    variations: ProductVariation[];
@@ -34,14 +33,6 @@ import { renderSalesText } from '@/components/salespage/SalesRichText';
     labels,
  }: VariationSelectorProps) => {
    const groups = groupVariations(variations);
- 
-   // Auto-pick defaults once variations load
-   useEffect(() => {
-     if (selected.length === 0 && groups.length > 0) {
-       onSelect(defaultSelection(groups));
-     }
-     // eslint-disable-next-line react-hooks/exhaustive-deps
-   }, [variations]);
  
    const handleSelect = (groupKey: string, option: ProductVariation) => {
      const group = groups.find((g) => g.key === groupKey);
