@@ -226,6 +226,20 @@ free_id=uuid.uuid4().hex
 dbquery(admin,'products','insert',values={'id':free_id,'name':'Free','name_bn':'Free','slug':free_id,'price':0,'shipping_inside_dhaka':0})
 guest.ok('checkout',{'order':{**order,'id':str(uuid.uuid4()),'total_amount':0},'items':[{'product_id':free_id,'quantity':1}]})
 guest.ok('checkout',{'order':{**order,'id':str(uuid.uuid4()),'total_amount':3060},'items':[{'product_id':product,'quantity':1} for _ in range(30)]})
+minimum_page=uuid.uuid4().hex
+dbquery(admin,'sales_pages','insert',values={
+    'id':minimum_page,'slug':minimum_page,'title':'Choose two','hero_headline':'Choose two',
+    'offer_price':100,'product_id':product,'is_active':True,
+    'template_styles':{'products':{'ids':f'{product},{free_id}','multiple':'1','minimumTwo':'1'}},
+})
+minimum_order={**order,'id':str(uuid.uuid4())}
+minimum_payload={'order':minimum_order,'sales_page_id':minimum_page}
+for invalid in ([{'product_id':product,'quantity':2}],items*2):
+    status,result=guest.request('checkout',{**minimum_payload,'items':invalid})
+    assert status==400 and '২টি আলাদা পণ্য' in result['error']['message'],result
+assert database.execute('SELECT COUNT(*) FROM orders WHERE id=?',(minimum_order['id'],)).fetchone()[0]==0
+assert guest.ok('checkout',{**minimum_payload,'items':items+[{'product_id':free_id,'quantity':1}]})['total_amount']==160
+report('sales page minimum requires two distinct linked products')
 periods={'today':'2000-01-01T00:00:00.000Z','week':'2000-01-01T00:00:00.000Z','month':'2000-01-01T00:00:00.000Z'}
 assert anonymous.request('rpc/admin_stats',periods)[0]==403
 stats=admin.ok('rpc/admin_stats',periods)

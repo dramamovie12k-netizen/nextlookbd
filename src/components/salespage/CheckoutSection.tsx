@@ -158,8 +158,9 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
    
   // Multiple linked products
   const linkedIds = (page.template_styles?.products?.ids || "").split(",").filter(Boolean);
-  const allowMultiple = page.template_styles?.products?.multiple === "1";
   const isMultiProduct = linkedIds.length > 1;
+  const minimumTwo = isMultiProduct && page.template_styles?.products?.minimumTwo === "1";
+  const allowMultiple = minimumTwo || page.template_styles?.products?.multiple === "1";
   const { data: linkedProducts = [] } = useQuery({
     queryKey: ["sales-page-linked-products", linkedIds.join(",")],
     enabled: isMultiProduct,
@@ -201,6 +202,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const selectedVariations = page.product_id ? selectionFor(page.product_id) : [];
   const variationsUnavailable = variationQueries.some(query => query.data === undefined);
   const productsUnavailable = isMultiProduct && selectedProductIds.length === 0;
+  const needsMoreProducts = minimumTwo && selectedProductIds.length < 2;
 
   const unitPrice = selectionPrice(selectedVariations, product?.price ?? page.offer_price);
   const originalPrice = product?.original_price || null;
@@ -307,7 +309,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (ordersPaused || variationsUnavailable || productsUnavailable) return;
+    if (ordersPaused || variationsUnavailable || productsUnavailable || needsMoreProducts) return;
 
     if (!validatePhone(formData.phone)) {
        toast.error(text("orderPhoneInvalid", "সঠিক ফোন নম্বর দিন (১১ ডিজিট)"));
@@ -508,6 +510,9 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const productBlock = isMultiProduct ? (
           <div className={cn("checkout-product py-3 space-y-2", !productsBelowPayment && "px-4 border-b border-white/10")}>
             <p className="checkout-products-heading text-sm font-semibold text-white">{renderSalesText(text("productsHeading", "আপনার পছন্দের প্রোডাক্ট সিলেক্ট করুন"))}</p>
+            {minimumTwo && <p className="text-xs text-white/80" role="status">
+              অন্তত ২টি আলাদা পণ্য বাছুন। বাছাই করেছেন {selectedProductIds.length.toLocaleString("bn-BD")}টি।
+            </p>}
             {renderSalesText(linkedProducts.map((p: any) => {
               const selected = !!selectedQty[p.id];
               const img = p.image_url || p.images?.[0];
@@ -949,7 +954,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
             {/* Submit Button */}
             <Button
               type="submit"
-              disabled={isSubmitting || isBlocked || variationsUnavailable || productsUnavailable}
+              disabled={isSubmitting || isBlocked || variationsUnavailable || productsUnavailable || needsMoreProducts}
                className="checkout-submit w-full h-11 text-sm font-bold rounded-xl transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] text-white"
               style={{ 
                 background: `linear-gradient(135deg, ${page.primary_color}, ${page.accent_color})`,

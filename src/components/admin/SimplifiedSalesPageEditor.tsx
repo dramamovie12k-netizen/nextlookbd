@@ -659,7 +659,10 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
               const setIds = (next: string[]) => setFormData(prev => ({
                 ...prev,
                 product_id: next[0] || "",
-                template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, ids: next.join(",") } },
+                template_styles: {
+                  ...prev.template_styles,
+                  products: { ...prev.template_styles?.products, ids: next.join(","), ...(next.length < 2 ? { minimumTwo: "0" } : {}) },
+                },
               }));
               return (
                 <div className="space-y-2">
@@ -683,12 +686,24 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
                       checked={linked.multiple === "1"}
                       onCheckedChange={(checked) => setFormData(prev => ({
                         ...prev,
-                        template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, multiple: checked ? "1" : "0" } },
+                        template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, multiple: checked ? "1" : "0", ...(!checked ? { minimumTwo: "0" } : {}) } },
                       }))}
                       className="scale-75"
                     />
                     <Label className="text-xs">কাস্টমার একসাথে একাধিক প্রোডাক্ট অর্ডার করতে পারবে</Label>
                   </div>
+                  {ids.length >= 2 && linked.multiple === "1" && <div className="flex items-center gap-2">
+                    <Switch
+                      id="sales-page-minimum-two"
+                      checked={linked.minimumTwo === "1"}
+                      onCheckedChange={(checked) => setFormData(prev => ({
+                        ...prev,
+                        template_styles: { ...prev.template_styles, products: { ...prev.template_styles?.products, minimumTwo: checked ? "1" : "0" } },
+                      }))}
+                      className="scale-75"
+                    />
+                    <Label htmlFor="sales-page-minimum-two" className="text-xs">অর্ডারে ন্যূনতম ২টি আলাদা প্রোডাক্ট বাধ্যতামূলক</Label>
+                  </div>}
                 </div>
               );
             })()}

@@ -26,14 +26,16 @@ export async function checkout(env:Env, request:Request, input:Row, user:Identit
   const pageId=typeof input.sales_page_id==='string'?input.sales_page_id:'';
   let page:Row|null=null;
   if(pageId){const raw=await env.DB.prepare('SELECT * FROM sales_pages WHERE id=? AND is_active=1').bind(pageId).first<Row>();assert(raw,'Sales page is unavailable',404);page=hydrate('sales_pages',raw);}
-  const styles=(page?.template_styles||{}) as {products?:{ids?:string;multiple?:string};checkout?:{ordersPaused?:string}};
+  const styles=(page?.template_styles||{}) as {products?:{ids?:string;multiple?:string;minimumTwo?:string};checkout?:{ordersPaused?:string}};
   assert(styles.checkout?.ordersPaused!=='1','Orders are paused for this sales page',409);
   const allowedIds=(styles.products?.ids||String(page?.product_id||'')).split(',').filter(Boolean);
   const multi=allowedIds.length>1;
-  if(page&&multi&&styles.products?.multiple!=='1')assert(items.length===1,'Choose one product');
+  const minimumTwo=multi&&styles.products?.minimumTwo==='1';
+  if(page&&multi&&!minimumTwo&&styles.products?.multiple!=='1')assert(items.length===1,'Choose one product');
   assert(items.every(item=>item&&typeof item==='object'&&!Array.isArray(item)),'Invalid order item');
   const productIds=[...new Set(items.map(item=>item.product_id).filter(id=>id!==null&&id!==undefined))];
   assert(productIds.every(id=>typeof id==='string'&&id.length<=100),'Invalid product');
+  if(minimumTwo)assert(productIds.filter(id=>allowedIds.includes(String(id))).length>=2,'অর্ডার করতে অন্তত ২টি আলাদা পণ্য বাছুন');
   const placeholders=productIds.map(()=>'?').join(',');
   const products=productIds.length?(await env.DB.prepare(`SELECT id,name,name_bn,price,free_shipping,shipping_inside_dhaka,shipping_outside_dhaka FROM products WHERE id IN (${placeholders})`).bind(...productIds).all<Row>()).results:[];
   const variations=productIds.length?(await env.DB.prepare(`SELECT id,product_id,price,group_name,variation_name FROM product_variations WHERE product_id IN (${placeholders}) ORDER BY sort_order,id`).bind(...productIds).all<Row>()).results:[];

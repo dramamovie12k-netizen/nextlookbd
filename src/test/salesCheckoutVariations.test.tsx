@@ -47,7 +47,7 @@ test("renders selected products' own options and submits each selection with its
   const page = {
     id: "page", product_id: "black", title: "Offer", offer_price: 500, price_unit: "৳",
     primary_color: "#165534", accent_color: "#198550",
-    template_styles: { products: { ids: "black,white", multiple: "1" }, checkout: { coupon: "0" } },
+    template_styles: { products: { ids: "black,white", multiple: "1", minimumTwo: "1" }, checkout: { coupon: "0" } },
   } satisfies Partial<SalesPage>;
   render(
     <MemoryRouter>
@@ -58,8 +58,14 @@ test("renders selected products' own options and submits each selection with its
   );
   fireEvent.click(await screen.findByRole("button", { name: /Black Large/ }));
   expect(screen.queryByRole("button", { name: /White Large/ })).toBeNull();
+  const submit = screen.getByRole("button", { name: /অর্ডার কনফার্ম করুন/ });
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "পরিমাণ বাড়ান" }));
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "পরিমাণ কমান" }));
   fireEvent.click(screen.getByRole("button", { name: /White shirt/ }));
   fireEvent.click(await screen.findByRole("button", { name: /White Large/ }));
+  expect(submit).toBeEnabled();
   const blackCard = screen.getByRole("button", { name: /Black shirt/ });
   const whiteCard = screen.getByRole("button", { name: /White shirt/ });
   expect(within(blackCard).getByText("৳550")).toBeTruthy();
