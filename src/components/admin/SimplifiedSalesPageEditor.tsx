@@ -185,6 +185,20 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
   template_styles: {} as Record<string, Record<string, string>>,
   };
  
+const salesPagePayload = (formData: typeof defaultFormData) => ({
+  ...formData,
+  product_id: formData.product_id || null,
+  original_price: formData.original_price || null,
+  hero_subheadline: formData.hero_subheadline || null,
+  hero_video_url: formData.hero_video_url || null,
+  video_url: formData.hero_video_url || null,
+  offer_details: formData.offer_details || null,
+  countdown_end_date: formData.countdown_end_date || null,
+  feature_section_image: formData.feature_section_image || null,
+  feature_section_images: formData.feature_section_images || [],
+  template_styles: formData.template_styles || {},
+});
+
  const SimplifiedSalesPageEditor = ({
    open,
    onOpenChange,
@@ -194,6 +208,7 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
    const updateMutation = useUpdateSalesPage();
    const { data: products } = useProducts();
    const [formData, setFormData] = useState(defaultFormData);
+   const savedForm = useRef<ReturnType<typeof salesPagePayload> | null>(null);
   const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
    // Template 01 offers only the 01–10 designs, Template 02 only the t2-01..t2-05 designs; Custom offers none.
    const sectionDesignsAvailable = supportsSectionDesigns(formData.template_id);
@@ -219,7 +234,7 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
  
    useEffect(() => {
      if (salesPage) {
-       setFormData({
+       const initialForm = {
          slug: salesPage.slug,
          title: salesPage.title,
          is_active: salesPage.is_active,
@@ -322,8 +337,11 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
           feature_section_images: Array.isArray((salesPage as any).feature_section_images) ? (salesPage as any).feature_section_images : [],
           // Template-specific styles
           template_styles: (salesPage as any).template_styles || {},
-        });
+        };
+       savedForm.current = salesPagePayload(initialForm);
+       setFormData(initialForm);
      } else {
+       savedForm.current = null;
        setFormData(defaultFormData);
      }
    }, [salesPage, open]);
@@ -397,23 +415,24 @@ const migrateOldPoints = (page: SalesPage, sectionNum: number): string[] => {
        toast.error(`অর্ডারের ন্যূনতম পরিমাণ ১ থেকে ${maxMinimumOrderQuantity.toLocaleString("bn-BD")} পর্যন্ত পূর্ণসংখ্যা দিন।`);
        return;
      }
-     const payload = {
-       ...formData,
-       product_id: formData.product_id || null,
-       original_price: formData.original_price || null,
-       hero_subheadline: formData.hero_subheadline || null,
-       hero_video_url: formData.hero_video_url || null,
-      video_url: formData.hero_video_url || null,
-        offer_details: formData.offer_details || null,
-        countdown_end_date: formData.countdown_end_date || null,
-        feature_section_image: formData.feature_section_image || null,
-        feature_section_images: formData.feature_section_images || [],
-        template_styles: formData.template_styles || {},
-      };
- 
+     const payload = salesPagePayload(formData);
+
      if (salesPage) {
-      // Keep the editor open after saving; it closes only via the × button.
-      updateMutation.mutate({ id: salesPage.id, ...payload });
+      const previous = savedForm.current;
+      const updates = previous
+        ? Object.fromEntries(Object.entries(payload).filter(([key, value]) =>
+            JSON.stringify(value) !== JSON.stringify(previous[key as keyof typeof previous])
+          ))
+        : payload;
+      if (Object.keys(updates).length === 0) {
+        toast.info("সেভ করার মতো নতুন পরিবর্তন নেই।");
+        return;
+      }
+      updateMutation.mutate({ id: salesPage.id, ...updates }, {
+        onSuccess: () => {
+          if (savedForm.current === previous) savedForm.current = payload;
+        },
+      });
      } else {
        createMutation.mutate(payload, { onSuccess: () => onOpenChange(false) });
      }

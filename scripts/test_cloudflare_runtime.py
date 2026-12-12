@@ -83,6 +83,17 @@ assert page_data['show_hero_section'] is True and page_data['template_styles']['
 dbquery(admin,'sales_pages','update',values={'hero_subheadline':'Updated'},filters=[eq('id',page)])
 assert dbquery(anonymous,'sales_pages',select='*')['data'][0]['show_hero_section'] is True
 report('catalog joins and compressed sales-page document round-trip')
+custom_section={'id':'cs-test','type':'text','title':'পরীক্ষা','heading':'কাস্টম সেকশন','points':['এক','দুই']}
+custom_styles={'checkout':{'design':'02'},'products':{'minimumQuantity':'3'},'customSections':[custom_section]}
+save_payload={'table':'sales_pages','action':'update','values':{
+    'template_styles':custom_styles,'section_order':['hero','cs-test','checkout'],
+},'filters':[eq('id',page)],'select':'*','single':'one'}
+status,saved_page=admin.request('database',save_payload)
+assert status==200,saved_page
+assert saved_page['data']['template_styles']==custom_styles
+assert saved_page['data']['section_order']==['hero','cs-test','checkout']
+assert saved_page['data']['hero_headline']=='Heading' and saved_page['data']['hero_subheadline']=='Updated'
+report('saving a custom sales section preserves other page fields and quantity settings')
 stock_before=database.execute("SELECT coalesce(stock,0) FROM products WHERE id=?",(product,)).fetchone()[0]
 adjustment={'product_id':product,'change_type':'purchase','quantity':5,'notes':'Local test'}
 assert anonymous.request('rpc/adjust_stock',adjustment)[0]==403

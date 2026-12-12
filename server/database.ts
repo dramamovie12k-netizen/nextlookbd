@@ -214,7 +214,17 @@ export async function runQuery(env:Env,q:Query,user:Identity|null,request:Reques
       ids.push(String(record.id));
     }
   }
-  const written=await env.DB.batch<{id:string}>(statements);
+  const written=await env.DB.batch<{id:string}>(statements).catch((error: unknown) => {
+    if(q.table==='sales_pages' && error instanceof Error) {
+      if(error.message.includes('UNIQUE constraint failed: sales_pages.slug'))
+        throw new HttpError(409,'এই সেলস পেজের URL অন্য একটি পেজে ব্যবহৃত হচ্ছে। অন্য URL দিন।');
+      if(error.message.includes('FOREIGN KEY constraint failed'))
+        throw new HttpError(409,'লিংক করা প্রোডাক্টটি পাওয়া যায়নি। প্রোডাক্ট নির্বাচন ঠিক করে আবার সেভ করুন।');
+      if(error.message.includes('NOT NULL constraint failed: sales_pages.'))
+        throw new HttpError(400,'সেলস পেজের নাম, URL, হিরো শিরোনাম ও অফারের মূল্য পূরণ করুন।');
+    }
+    throw error;
+  });
   if(q.select) {
     ids.splice(0,ids.length,...written.flatMap(result=>result.results.map(row=>row.id)));
     if(q.action==='insert'&&q.table==='product_reviews'&&!user){
