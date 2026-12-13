@@ -19,20 +19,23 @@ vi.mock("@/hooks/useDuplicateOrderBlock", () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
-test("renders selected products' own options and submits each selection with its price", async () => {
+test.each([
+  { scenario: "one shared size", shareSizes: true },
+  { scenario: "separate sizes with no common option", shareSizes: false },
+])("submits the right variation and price for $scenario", async ({ shareSizes }) => {
   const products = [
     { id: "black", name: "Black shirt", price: 500, free_shipping: true },
     { id: "white", name: "White shirt", price: 500, free_shipping: true },
   ];
-  const option = (id: string, variation_name: string, price: number, group_name: string) => ({
-    id, variation_name, price, group_name, variation_type: "size",
+  const option = (id: string, variation_name: string, price: number, group_name: string, variation_type = "size") => ({
+    id, variation_name, price, group_name, variation_type,
   });
   const options: Record<string, ReturnType<typeof option>[]> = {
-    black: [option("black-s", "Black Small", 500, "Size"), option("black-l", "Black Large", 550, "Size")],
+    black: [option("black-s", shareSizes ? "M" : "Black Small", 500, "Size"), option("black-l", shareSizes ? "XL" : "Black Large", 550, "Size")],
     white: [
-      option("white-s", "White Small", 600, "Size"),
-      option("white-l", "White Large", 650, "Size"),
-      option("white-pack", "Single pack", 10, "Pack"),
+      option("white-s", shareSizes ? "M" : "White Small", 600, "Size"),
+      option("white-l", shareSizes ? "XL" : "White Large", 650, "Size"),
+      option("white-pack", "Single pack", 10, "Pack", "pack"),
     ],
   };
   const checkout = vi.fn();
@@ -61,8 +64,8 @@ test("renders selected products' own options and submits each selection with its
       </QueryClientProvider>
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: /Black Large/ }, { timeout: 5000 }));
-  expect(screen.queryByRole("button", { name: /White Large/ }, { timeout: 5000 })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: shareSizes ? /^M$/ : /Black Large/ }, { timeout: 5000 }));
+  expect(screen.queryByRole("button", { name: /Single pack/ })).toBeNull();
   const submit = screen.getByRole("button", { name: /অর্ডার কনফার্ম করুন/ });
   expect(submit).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "পরিমাণ বাড়ান" }));
@@ -72,14 +75,18 @@ test("renders selected products' own options and submits each selection with its
   fireEvent.click(screen.getByRole("button", { name: "পরিমাণ কমান" }));
   expect(submit).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: /White shirt/ }));
-  fireEvent.click(await screen.findByRole("button", { name: /White Large/ }, { timeout: 5000 }));
+  await screen.findByRole("button", { name: /Single pack/ }, { timeout: 5000 });
+  const sizeOptions = shareSizes ? [/^XL$/] : [/Black Large/, /White Large/];
+  const sizeOption = screen.getByRole("button", { name: sizeOptions[sizeOptions.length - 1] });
+  fireEvent.click(sizeOption);
+  expect(sizeOption).toHaveAttribute("aria-pressed", "true");
   expect(submit).toBeEnabled();
   const blackCard = screen.getByRole("button", { name: /Black shirt/ });
   const whiteCard = screen.getByRole("button", { name: /White shirt/ });
   expect(within(blackCard).getByText("৳550")).toBeTruthy();
   expect(within(whiteCard).getByText("৳660")).toBeTruthy();
   const nameField = screen.getByLabelText("আপনার নাম");
-  for (const label of [/Black Large/, /White Large/]) {
+  for (const label of sizeOptions) {
     const option = screen.getByRole("button", { name: label });
     expect(whiteCard.compareDocumentPosition(option)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(option.compareDocumentPosition(nameField)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);

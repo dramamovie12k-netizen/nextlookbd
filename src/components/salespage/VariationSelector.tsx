@@ -12,6 +12,7 @@ import { renderSalesText } from '@/components/salespage/SalesRichText';
    primaryColor: string;
    accentColor: string;
    priceUnit: string;
+   showPrices?: boolean;
     labels?: Record<string, string>;
  }
  
@@ -30,6 +31,7 @@ import { renderSalesText } from '@/components/salespage/SalesRichText';
    primaryColor,
    accentColor,
    priceUnit,
+   showPrices = true,
     labels,
  }: VariationSelectorProps) => {
    const groups = groupVariations(variations);
@@ -70,6 +72,7 @@ import { renderSalesText } from '@/components/salespage/SalesRichText';
                    type="button"
                    onClick={() => handleSelect(group.key, variation)}
                    data-selected={isSelected}
+                   aria-pressed={isSelected}
                    className={cn(
                      "px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 border flex flex-col items-center min-w-[60px]",
                      isSelected
@@ -87,9 +90,9 @@ import { renderSalesText } from '@/components/salespage/SalesRichText';
                    }
                  >
                    <span className="font-semibold">{renderSalesText(variation.variation_name)}</span>
-                   <span className="text-xs opacity-80">
+                   {showPrices && <span className="text-xs opacity-80">
                      {renderSalesText(priceUnit)}{renderSalesText(variation.price)}
-                   </span>
+                   </span>}
                  </button>
                );
              })}

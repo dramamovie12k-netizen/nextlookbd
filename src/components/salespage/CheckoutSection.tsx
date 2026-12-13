@@ -58,6 +58,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const [senderNumber, setSenderNumber] = useState("");
   const [transactionId, setTransactionId] = useState("");
    const [variationChoices, setVariationChoices] = useState<Record<string, ProductVariation[]>>({});
+  const [sharedSizeChoice, setSharedSizeChoice] = useState("");
   const [isBlocked, setIsBlocked] = useState(false);
   const [blockInfo, setBlockInfo] = useState({ remainingMinutes: 0, message: "", whatsappNumber: "" });
   const [phoneValidation, setPhoneValidation] = useState<{ isValid: boolean; message: string } | null>(null);
@@ -194,12 +195,35 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
     : page.product_id ? [page.product_id] : [];
   const variationQueries = useQueries({ queries: selectedProductIds.map(productVariationQuery) });
   const variationsByProduct = new Map(selectedProductIds.map((id, index) => [id, variationQueries[index]]));
+  const groupsByProduct = new Map(selectedProductIds.map(id =>
+    [id, groupVariations(variationsByProduct.get(id)?.data ?? [])]
+  ));
+  const sizeGroups = [...groupsByProduct.values()]
+    .map(groups => groups.filter(group => group.type === "size"))
+    .filter(groups => groups.length > 0);
+  const sizeKey = (option: ProductVariation) => option.variation_name.trim().toUpperCase();
+  const sharedSizes = isMultiProduct && sizeGroups.every(groups => groups.length === 1)
+    ? (sizeGroups[0]?.[0].options ?? []).filter(option =>
+        sizeGroups.every(([group]) => group.options.some(size => sizeKey(size) === sizeKey(option)))
+      )
+    : [];
+  const sharedSize = sharedSizes.find(option => sizeKey(option) === sharedSizeChoice)
+    ?? sharedSizes.find(option => option.is_default)
+    ?? sharedSizes[0];
   const selectionFor = (id: string) => {
-    const groups = groupVariations(variationsByProduct.get(id)?.data ?? []);
+    const groups = groupsByProduct.get(id) ?? [];
     const chosen = variationChoices[id] ?? [];
-    return defaultSelection(groups).map((fallback, index) =>
-      groups[index].options.find(option => chosen.some(choice => choice.id === option.id)) ?? fallback
-    );
+    return defaultSelection(groups).map((fallback, index) => {
+      const group = groups[index];
+      if (sharedSize && group.type === "size") {
+        return group.options.find(option => sizeKey(option) === sizeKey(sharedSize)) ?? fallback;
+      }
+      const selected = group.options.find(option => chosen.some(choice => choice.id === option.id));
+      const previousSize = group.type === "size"
+        ? group.options.find(option => sizeKey(option) === sharedSizeChoice)
+        : undefined;
+      return selected ?? previousSize ?? fallback;
+    });
   };
   const selectedVariations = page.product_id ? selectionFor(page.product_id) : [];
   const variationsUnavailable = variationQueries.some(query => query.data === undefined);
@@ -485,14 +509,16 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
       ভ্যারিয়েশন লোড হয়নি। <Button type="button" size="sm" variant="outline" onClick={() => void query.refetch()}>আবার চেষ্টা করুন</Button>
     </div>;
     if (query.isPending) return <p role="status" className="px-4 py-2 text-sm text-white/80">ভ্যারিয়েশন লোড হচ্ছে…</p>;
-    const variations = query.data ?? [];
+    const variations = sharedSize
+      ? (groupsByProduct.get(id) ?? []).filter(group => group.type !== "size").flatMap(group => group.options)
+      : query.data ?? [];
     return variations.length > 0 ? (
       <div className="checkout-variation px-4 py-3 border-b border-white/10">
         {label && <p className="mb-2 text-sm font-semibold text-white">{renderSalesText(label)}</p>}
         <VariationSelector
           variations={variations}
           variationType={variations[0]?.variation_type || "size"}
-          selected={selectionFor(id)}
+          selected={selectionFor(id).filter(option => variations.some(visible => visible.id === option.id))}
           onSelect={selection => setVariationChoices(previous => ({ ...previous, [id]: selection }))}
           primaryColor={page.primary_color}
           accentColor={page.accent_color}
@@ -508,11 +534,26 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
     ) : null;
   };
   const variationBlock = isMultiProduct
-    ? linkedProducts.filter(p => selectedQty[p.id]).map(p => (
+    ? <>
+      {sharedSize && <div className="checkout-variation px-4 py-3 border-b border-white/10">
+        <VariationSelector
+          variations={sharedSizes}
+          variationType="size"
+          selected={[sharedSize]}
+          onSelect={([option]) => setSharedSizeChoice(sizeKey(option))}
+          primaryColor={page.primary_color}
+          accentColor={page.accent_color}
+          priceUnit={page.price_unit}
+          showPrices={false}
+          labels={{ size: text("variationSize", "সাইজ বাছুন") }}
+        />
+      </div>}
+      {linkedProducts.filter(p => selectedQty[p.id]).map(p => (
         <Fragment key={p.id}>
           {renderVariations(p.id, selectedProductIds.length > 1 ? productLabel(p) : undefined)}
         </Fragment>
-      ))
+      ))}
+    </>
     : page.product_id ? renderVariations(page.product_id) : null;
 
   const productBlock = isMultiProduct ? (
