@@ -1,3 +1,4 @@
+import { parseQuantityDiscount, quantityDiscountTiers } from "../../../shared/checkoutDiscounts";
 import { bottomBarDefaults } from "@/lib/bottomBarSettings";
 import BottomBarSettings from "@/components/admin/BottomBarSettings";
 import { useState, useEffect, useRef } from "react";
@@ -71,6 +72,10 @@ import { saveSiteSettings, changedSiteSettings } from "@/hooks/useSiteSettings";
 import { parseHomeBannerConfig, type HomeBannerConfig } from "@/lib/homeBanner";
 
 interface AllSettings extends Record<keyof typeof bottomBarDefaults,string>, Record<keyof typeof homePageDefaults, string>, Record<keyof typeof productPageDefaults, string> {
+  quantity_discount_enabled: string;
+  quantity_discount_2: string;
+  quantity_discount_3: string;
+  quantity_discount_4: string;
   // Shipping
   default_shipping_inside_dhaka: string;
   default_shipping_outside_dhaka: string;
@@ -292,6 +297,10 @@ const defaultSettings: AllSettings = {
   ...homePageDefaults,
   ...bottomBarDefaults,
   ...productPageDefaults,
+  quantity_discount_enabled: "false",
+  quantity_discount_2: "0",
+  quantity_discount_3: "0",
+  quantity_discount_4: "0",
   default_shipping_inside_dhaka: "60",
   default_shipping_outside_dhaka: "120",
   site_mode: "landing",
@@ -633,6 +642,10 @@ const AdminSettings = () => {
 
   const handleSaveSettings = async () => {
     if (!settingsReady.current) { toast.error("সেটিংস লোড হয়নি। পেজ রিফ্রেশ করে আবার চেষ্টা করুন।"); return; }
+    if (quantityDiscountTiers.some(({ key }) => parseQuantityDiscount(settings[key]) === null)) {
+      toast.error("পরিমাণের ছাড়ের জন্য ০ বা তার বেশি টাকা লিখুন। দশমিকের পর সর্বোচ্চ দুই ঘর দিন।");
+      return;
+    }
     if (activeTab === "tracking") {
       for (const [name, enabled, id, token, code, idPattern] of [
         ["Meta", settings.fb_pixel_enabled, settings.fb_pixel_id, settings.fb_pixel_access_token, settings.fb_pixel_test_event_code, /^\d+$/],
@@ -936,6 +949,7 @@ const AdminSettings = () => {
                 <Truck className="h-4 w-4" />
                 শিপিং
               </TabsTrigger>
+              <TabsTrigger value="quantity-discount">পরিমাণের ছাড়</TabsTrigger>
               <TabsTrigger value="duplicate-block" className="gap-2">
                 <ShieldX className="h-4 w-4" />
                 ডুপ্লিকেট ব্লক
@@ -1695,6 +1709,44 @@ const AdminSettings = () => {
               </Card>
             </TabsContent>
 
+
+            <TabsContent value="quantity-discount">
+              <Card>
+                <CardHeader>
+                  <CardTitle>পরিমাণের ছাড়</CardTitle>
+                  <CardDescription>ওয়েবসাইট ও সেলস পেজে অর্ডারের মোট ইউনিট অনুযায়ী নির্দিষ্ট টাকা ছাড় দিন।</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex items-center gap-3">
+                    <Switch
+                      id="quantity-discount-enabled"
+                      checked={settings.quantity_discount_enabled === "true"}
+                      onCheckedChange={checked => setSettings(prev => ({ ...prev, quantity_discount_enabled: String(checked) }))}
+                    />
+                    <Label htmlFor="quantity-discount-enabled">পরিমাণের ছাড় চালু করুন</Label>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    {quantityDiscountTiers.map(({ quantity, key }) => (
+                      <div key={key} className="space-y-2">
+                        <Label htmlFor={key}>{quantity.toLocaleString("bn-BD")} ইউনিটের ছাড় (৳)</Label>
+                        <Input
+                          id={key}
+                          type="number"
+                          min={0}
+                          step={0.01}
+                          value={settings[key]}
+                          onChange={event => {
+                            const amount = event.currentTarget.value;
+                            setSettings(prev => ({ ...prev, [key]: amount }));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-sm text-muted-foreground">শুধু মোট ২, ৩ বা ৪ ইউনিট হলে সংশ্লিষ্ট ছাড়টি লাগবে। ০ দিলে সেই পরিমাণে ছাড় থাকবে না।</p>
+                </CardContent>
+              </Card>
+            </TabsContent>
 
             {/* Shipping Tab */}
             <TabsContent value="shipping">

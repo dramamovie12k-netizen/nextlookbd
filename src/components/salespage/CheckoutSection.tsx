@@ -1,3 +1,4 @@
+import { checkoutDiscounts } from "../../../shared/checkoutDiscounts";
 import { imageVariant } from "@/lib/responsiveImage";
 import { persistUser } from "@/lib/fbTracking";
 import { salesPlainText } from '@/lib/salesRichText';
@@ -249,9 +250,12 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
   const shippingCost = orderItems.length ? Math.max(...orderItems.map(i => shippingFor(i.product))) : 0;
 
    const subtotal = orderItems.reduce((s, i) => s + i.price * i.quantity, 0);
-  const couponDiscount = appliedCoupon?.discountAmount || 0;
+  const { quantityDiscount, couponDiscount, totalDiscount } = checkoutDiscounts(
+    subtotal, totalQuantity, getSetting,
+    appliedCoupon && { type: appliedCoupon.discountType, value: appliedCoupon.discountValue },
+  );
   const effectiveShipping = appliedCoupon?.discountType === "free_shipping" ? 0 : shippingCost;
-  const total = Math.max(0, subtotal - couponDiscount) + effectiveShipping;
+  const total = Math.round((subtotal - totalDiscount + effectiveShipping) * 100) / 100;
 
   // Abandoned cart tracking - save when phone is valid
   const saveAbandonedCart = useCallback(async (phone: string) => {
@@ -372,7 +376,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
             : `সেলস পেজ: ${page.title}`, extraOrderData.note].filter(Boolean).join('\n'),
           order_source: "sales_page",
           coupon_code: appliedCoupon?.couponCode || null,
-          coupon_discount: couponDiscount || 0,
+          coupon_discount: totalDiscount,
         },
         items: orderItems.map(i => ({
           product_id: i.product_id,
@@ -393,7 +397,8 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
         {
           order_id: generatedOrderId,
           total: total,
-          shipping: shippingCost,
+          shipping: effectiveShipping,
+          discount_total: totalDiscount,
           items: orderItems.map(i => ({
             product_id: i.product_id,
             product_name: i.product_name,
@@ -906,7 +911,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
             <CouponField
               cartTotal={subtotal}
               onApply={setAppliedCoupon}
-              appliedCoupon={appliedCoupon}
+              appliedCoupon={appliedCoupon && { ...appliedCoupon, discountAmount: couponDiscount }}
               accentColor={page.accent_color || '#f472b6'}
                labels={{ title: text("couponLabel", "কুপন কোড আছে?"), placeholder: text("couponPlaceholder", "কুপন কোড লিখুন"), apply: text("couponApply", "প্রয়োগ"), freeShipping: text("couponFreeShipping", "ফ্রি শিপিং! 🚚"), discount: text("couponDiscount", "ছাড়:"), invalid: text("couponInvalid", "কুপন কোডটি অবৈধ বা ইতিমধ্যে ব্যবহৃত"), error: text("couponError", "কুপন চেক করতে সমস্যা হয়েছে") }}
               />
@@ -927,6 +932,12 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
                  <span>{renderSalesText(text("subtotal", "সাবটোটাল:"))}</span>
                 <span className="font-medium text-white">{renderSalesText(page.price_unit)}{renderSalesText(subtotal)}</span>
               </div>
+              {quantityDiscount > 0 && (
+                <div className="flex justify-between text-sm text-emerald-400">
+                  <span>পরিমাণের ছাড়</span>
+                  <span className="font-medium">-{renderSalesText(page.price_unit)}{quantityDiscount}</span>
+                </div>
+              )}
               {renderSalesText(couponDiscount > 0 && (
                 <div className="flex justify-between text-sm">
                    <span className="text-emerald-400">{renderSalesText(text("couponSavings", "কুপন ছাড়:"))}</span>

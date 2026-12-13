@@ -2,6 +2,7 @@ import { Env, Row, assert, ipAddress, json, now, randomToken, rateLimit, setting
 import { Identity, cookie } from './auth';
 import { hydrate, insertStatement } from './database';
 import { getMinimumOrderQuantity } from '../shared/salesOrderQuantity';
+import { checkoutDiscounts } from '../shared/checkoutDiscounts';
 export function phoneNumber(raw:unknown) {let d=String(raw||'').replace(/\D/g,'');if(d.length===13&&d.startsWith('88'))d=d.slice(2);return d;}
 const text = (v:unknown,maximum:number) => {assert(typeof v==='string'&&v.trim().length>0&&v.length<=maximum,'Invalid customer details');return v.trim();};
 const money = (v:unknown) => {const n=Number(v);assert(Number.isFinite(n)&&n>=0,'Invalid price');return n;};
@@ -67,14 +68,18 @@ export async function checkout(env:Env, request:Request, input:Row, user:Identit
     shipping.push(product?.free_shipping?0:rate);
     lines.push({order_id:id,product_id:product?.id||null,product_name:name,product_price:price,quantity,variation_id:selected[0]?.id||null,variation_name:label||null});
   }
-  if(minimumQuantity>1)assert(lines.reduce((total,line)=>total+Number(line.quantity),0)>=minimumQuantity,
+  const totalQuantity=lines.reduce((total,line)=>total+Number(line.quantity),0);
+  if(minimumQuantity>1)assert(totalQuantity>=minimumQuantity,
     `অর্ডারের মোট পরিমাণ অন্তত ${minimumQuantity.toLocaleString('bn-BD')}টি হতে হবে`);
-  let shippingCost=Math.max(...shipping),discount=0;const couponCode=String(order.coupon_code||'').trim().toUpperCase();
+  let shippingCost=Math.max(...shipping);
+  const couponCode=String(order.coupon_code||'').trim().toUpperCase();
+  let couponDiscount: { type: string; value: number } | undefined;
   if(couponCode){
     const coupon=await env.DB.prepare('SELECT * FROM spin_entries WHERE coupon_code=? AND is_used=0').bind(couponCode).first<Row>();assert(coupon,'Coupon is invalid or already used',409);
     if(coupon.discount_type==='free_shipping')shippingCost=0;
-    else discount=Math.min(subtotal,coupon.discount_type==='percentage'?Math.round(subtotal*money(coupon.discount_value)/100):money(coupon.discount_value));
+    else couponDiscount={type:String(coupon.discount_type),value:money(coupon.discount_value)};
   }
+  const {totalDiscount:discount}=checkoutDiscounts(subtotal,totalQuantity,key=>cfg[key],couponDiscount);
   const total=Math.round((subtotal-discount+shippingCost)*100)/100;
   assert(Math.abs(money(order.total_amount)-total)<0.011,'Prices or shipping changed. Refresh the page and try again.',409);
   const method=String(order.payment_method||'cod');assert(['cod','bkash','nagad','rocket'].includes(method),'Invalid payment method');

@@ -1,3 +1,4 @@
+import { checkoutDiscounts } from "../../shared/checkoutDiscounts";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Loader2, CheckCircle, ArrowLeft, AlertCircle, MapPin, Truck, Wallet, CreditCard, Minus, Plus, Check, Phone, X, ShoppingBag, Copy, Smartphone } from "lucide-react";
@@ -248,8 +249,12 @@ const Checkout = () => {
   }, [cartItems, isDhaka, defaultShipping.inside, defaultShipping.outside, hasAllFreeShipping]);
 
   const shippingCost = appliedCoupon?.discountType === "free_shipping" ? 0 : calculateShippingCost();
-  const couponDiscount = appliedCoupon?.discountType === "free_shipping" ? 0 : (appliedCoupon?.discountAmount || 0);
-  const grandTotal = cartTotal + shippingCost - couponDiscount;
+  const totalQuantity = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const { quantityDiscount, couponDiscount, totalDiscount } = checkoutDiscounts(
+    cartTotal, totalQuantity, getSetting,
+    appliedCoupon && { type: appliedCoupon.discountType, value: appliedCoupon.discountValue },
+  );
+  const grandTotal = Math.round((cartTotal - totalDiscount + shippingCost) * 100) / 100;
 
   useEffect(() => {
     localStorage.setItem("session_id", sessionId.current);
@@ -275,7 +280,7 @@ const Checkout = () => {
         total: grandTotal,
         shipping: shippingCost,
         coupon: appliedCoupon?.couponCode,
-        discountTotal: couponDiscount,
+        discountTotal: totalDiscount,
         customer: {
           firstName: formData.name,
           phone: formData.phone,
@@ -285,7 +290,7 @@ const Checkout = () => {
         },
       });
     }
-  }, [cartItems, trackInitiateCheckout, cartTotal, grandTotal, shippingCost, appliedCoupon, couponDiscount, formData]);
+  }, [cartItems, trackInitiateCheckout, cartTotal, grandTotal, shippingCost, appliedCoupon, totalDiscount, formData]);
 
   useEffect(() => {
     const dataToSave = {
@@ -448,7 +453,7 @@ const Checkout = () => {
           notes: paymentNote,
           order_source: getOrderSource(),
           coupon_code: appliedCoupon?.couponCode || null,
-          coupon_discount: couponDiscount || 0,
+          coupon_discount: totalDiscount,
       };
 
       const orderItems = cartItems.map((item) => ({
@@ -479,7 +484,7 @@ const Checkout = () => {
         subtotal: cartTotal,
         shipping: shippingCost,
         tax: 0,
-        discount_total: couponDiscount,
+        discount_total: totalDiscount,
         coupon_code: appliedCoupon?.couponCode,
         customer_phone: formData.phone,
         customer_name: formData.name,
@@ -939,7 +944,7 @@ const Checkout = () => {
                   <CouponField
                     cartTotal={cartTotal}
                     onApply={setAppliedCoupon}
-                    appliedCoupon={appliedCoupon}
+                    appliedCoupon={appliedCoupon && { ...appliedCoupon, discountAmount: couponDiscount }}
                     accentColor={accentColor}
                   />
                 )}
@@ -1097,6 +1102,12 @@ const Checkout = () => {
                       )}
                     </span>
                   </div>
+                  {quantityDiscount > 0 && (
+                    <div className="flex justify-between text-base text-emerald-600">
+                      <span>পরিমাণের ছাড়</span>
+                      <span className="font-medium">-৳{quantityDiscount}</span>
+                    </div>
+                  )}
                   {couponDiscount > 0 && (
                     <div className="flex justify-between text-base">
                       <span className="text-emerald-600">কুপন ছাড়</span>

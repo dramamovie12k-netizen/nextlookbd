@@ -318,6 +318,33 @@ for copy in copies:
     assert database.execute('SELECT COUNT(*) FROM product_reviews WHERE product_id=?',(copy,)).fetchone()[0]==0
 assert len({database.execute('SELECT slug FROM products WHERE id=?',(item,)).fetchone()[0] for item in [product,*copies]})==3
 report('admin product duplication preserves catalog fields and variation stock with independent IDs and slugs')
+dbquery(admin,'site_settings','upsert',values=[
+    {'setting_key':key,'setting_value':value} for key,value in {
+        'duplicate_block_enabled':'false','quantity_discount_enabled':'true',
+        'quantity_discount_2':'50','quantity_discount_3':'100','quantity_discount_4':'150',
+    }.items()
+],onConflict='setting_key')
+database.execute('DELETE FROM request_limits')
+database.commit()
+discount_product=uuid.uuid4().hex
+discount_page=uuid.uuid4().hex
+dbquery(admin,'products','insert',values={
+    'id':discount_product,'slug':discount_product,'name':'Discount test','name_bn':'ছাড় পরীক্ষা',
+    'price':300,'free_shipping':True,
+})
+dbquery(admin,'sales_pages','insert',values={
+    'id':discount_page,'slug':discount_page,'title':'Discount test','hero_headline':'Discount test',
+    'offer_price':300,'product_id':discount_product,'is_active':True,
+})
+for sales_page_id in (None,discount_page):
+    for quantity,discount in [(2,50),(3,100),(4,150),(5,0)]:
+        test_order={**order,'id':str(uuid.uuid4()),'total_amount':300*quantity-discount}
+        body={'order':test_order,'items':[{'product_id':discount_product,'quantity':quantity}]}
+        if sales_page_id:
+            body['sales_page_id']=sales_page_id
+        assert guest.ok('checkout',body)['total_amount']==test_order['total_amount']
+        assert database.execute('SELECT coupon_discount FROM orders WHERE id=?',(test_order['id'],)).fetchone()==(discount,)
+report('quantity discounts apply each configured tier in website and sales page checkout')
 assert database.execute('PRAGMA foreign_key_check').fetchall()==[]
 database.close()
 print('All local Pages runtime checks passed. No remote data was used.')

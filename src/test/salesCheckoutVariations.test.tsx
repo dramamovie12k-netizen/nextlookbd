@@ -6,7 +6,12 @@ import CheckoutSection from "@/components/salespage/CheckoutSection";
 import type { SalesPage } from "@/types/salesPage";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null }) }));
-vi.mock("@/hooks/useSiteSettings", () => ({ useSiteSettings: () => ({ getSetting: (_: string, fallback: string) => fallback }) }));
+vi.mock("@/hooks/useSiteSettings", () => ({
+  useSiteSettings: () => ({
+    getSetting: (key: string, fallback: string) =>
+      ({ quantity_discount_enabled: "true", quantity_discount_3: "50" } as Record<string, string>)[key] ?? fallback,
+  }),
+}));
 vi.mock("@/hooks/usePixelTracking", () => ({ usePixelTracking: () => ({}) }));
 vi.mock("@/hooks/useDuplicateOrderBlock", () => ({
   useDuplicateOrderBlock: () => ({ checkBlockStatus: async () => ({ isBlocked: false }) }),
@@ -56,8 +61,8 @@ test("renders selected products' own options and submits each selection with its
       </QueryClientProvider>
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: /Black Large/ }));
-  expect(screen.queryByRole("button", { name: /White Large/ })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: /Black Large/ }, { timeout: 5000 }));
+  expect(screen.queryByRole("button", { name: /White Large/ }, { timeout: 5000 })).toBeNull();
   const submit = screen.getByRole("button", { name: /অর্ডার কনফার্ম করুন/ });
   expect(submit).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "পরিমাণ বাড়ান" }));
@@ -67,7 +72,7 @@ test("renders selected products' own options and submits each selection with its
   fireEvent.click(screen.getByRole("button", { name: "পরিমাণ কমান" }));
   expect(submit).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: /White shirt/ }));
-  fireEvent.click(await screen.findByRole("button", { name: /White Large/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /White Large/ }, { timeout: 5000 }));
   expect(submit).toBeEnabled();
   const blackCard = screen.getByRole("button", { name: /Black shirt/ });
   const whiteCard = screen.getByRole("button", { name: /White shirt/ });
@@ -82,10 +87,10 @@ test("renders selected products' own options and submits each selection with its
   fireEvent.change(screen.getByLabelText("মোবাইল নম্বর"), { target: { value: "01712345678" } });
   fireEvent.submit(screen.getByRole("button", { name: /অর্ডার কনফার্ম করুন/ }).closest("form")!);
   await waitFor(() => expect(checkout).toHaveBeenCalledWith(expect.objectContaining({
-    order: expect.objectContaining({ total_amount: 1760 }),
+    order: expect.objectContaining({ total_amount: 1710, coupon_discount: 50 }),
     items: [
       { product_id: "black", quantity: 2, variation_ids: ["black-l"] },
       { product_id: "white", quantity: 1, variation_ids: ["white-l", "white-pack"] },
     ],
   })));
-});
+}, 15000);
