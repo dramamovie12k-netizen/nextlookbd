@@ -83,7 +83,11 @@ test.each([
   expect(submit).toBeEnabled();
   const blackCard = screen.getByRole("button", { name: /Black shirt/ });
   const whiteCard = screen.getByRole("button", { name: /White shirt/ });
-  expect(within(blackCard).getByText("৳550")).toBeTruthy();
+  expect(within(blackCard).getByText("৳1100")).toBeTruthy();
+  fireEvent.click(within(blackCard).getByRole("button", { name: "পরিমাণ বাড়ান" }));
+  expect(within(blackCard).getByText("৳1650")).toBeTruthy();
+  fireEvent.click(within(blackCard).getByRole("button", { name: "পরিমাণ কমান" }));
+  expect(within(blackCard).getByText("৳1100")).toBeTruthy();
   expect(within(whiteCard).getByText("৳660")).toBeTruthy();
   const nameField = screen.getByLabelText("আপনার নাম");
   for (const label of sizeOptions) {

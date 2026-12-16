@@ -566,6 +566,7 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
               const selected = !!selectedQty[p.id];
               const img = p.image_url || p.images?.[0];
               const price = selectionPrice(selectionFor(p.id), Number(p.price));
+              const lineQuantity = selectedQty[p.id] ?? 1;
               return (
                 <div
                   key={p.id}
@@ -588,9 +589,9 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
                     <p className="checkout-product-name break-words text-sm font-medium leading-snug text-white">{renderSalesText(productLabel(p))}</p>
                     <div className="grid grid-cols-[minmax(0,max-content)_max-content] items-center gap-x-3">
                       <div className="flex flex-wrap items-center gap-x-2">
-                        <p className="checkout-price text-base font-bold" style={{ color: page.accent_color }}>{renderSalesText(page.price_unit)}{renderSalesText(price)}</p>
+                        <p className="checkout-price text-base font-bold" style={{ color: page.accent_color }}>{renderSalesText(page.price_unit)}{renderSalesText(Math.round(price * lineQuantity * 100) / 100)}</p>
                         {renderSalesText(p.original_price && Number(p.original_price) > price && (
-                          <span className="checkout-old-price text-xs text-white/50 line-through">{renderSalesText(page.price_unit)}{renderSalesText(p.original_price)}</span>
+                          <span className="checkout-old-price text-xs text-white/50 line-through">{renderSalesText(page.price_unit)}{renderSalesText(Math.round(Number(p.original_price) * lineQuantity * 100) / 100)}</span>
                         ))}
                       </div>
                       {selected && renderQuantity(selectedQty[p.id], (delta) => changeQty(p.id, delta))}
@@ -619,12 +620,12 @@ const CheckoutSection = ({ page, sectionId = "checkout" }: CheckoutSectionProps)
                 <div className="grid grid-cols-[minmax(0,max-content)_max-content] items-center gap-x-3">
                   <div className="flex flex-wrap items-center gap-x-2">
                      <p className="checkout-price text-lg font-bold" style={{ color: page.accent_color }}>
-                      {renderSalesText(page.price_unit)}{renderSalesText(unitPrice)}
+                      {renderSalesText(page.price_unit)}{renderSalesText(Math.round(unitPrice * quantity * 100) / 100)}
                     </p>
                     {renderSalesText(originalPrice && originalPrice > unitPrice && (
                       <>
                          <span className="checkout-old-price text-sm text-white/50 line-through">
-                          {renderSalesText(page.price_unit)}{renderSalesText(originalPrice)}
+                          {renderSalesText(page.price_unit)}{renderSalesText(Math.round(originalPrice * quantity * 100) / 100)}
                         </span>
                         <span
                            className="checkout-discount text-xs font-medium px-1.5 py-0.5 rounded"
