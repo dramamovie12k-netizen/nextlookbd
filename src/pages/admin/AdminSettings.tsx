@@ -665,7 +665,12 @@ const AdminSettings = () => {
     setSaving(true);
     try {
       const snapshot = { ...settings };
-      await saveSiteSettings(changedSiteSettings(snapshot, savedSettings.current));
+      const changes = changedSiteSettings(snapshot, savedSettings.current);
+      if (!Object.keys(changes).length) {
+        toast.info("সেভ করার মতো কোনো পরিবর্তন নেই।");
+        return;
+      }
+      await saveSiteSettings(changes);
       savedSettings.current = { ...savedSettings.current, ...snapshot };
 
       toast.success(activeTab === "banner" ? "ব্যানার সেভ হয়েছে!" : "সেটিংস সেভ হয়েছে!");
@@ -690,18 +695,38 @@ const AdminSettings = () => {
   };
 
   const [checkingSteadfast, setCheckingSteadfast] = useState(false);
+  const steadfastKeys = ["steadfast_api_key", "steadfast_secret_key"] as const;
+  const steadfastChanged = steadfastKeys.some(key => settings[key] !== (savedSettings.current[key] ?? ""));
   const checkSteadfast = async () => {
-    if (["steadfast_api_key", "steadfast_secret_key"].some(key =>
-      settings[key as keyof AllSettings] !== (savedSettings.current[key] ?? ""))) {
-      toast.error("পরিবর্তিত কী আগে সেভ করুন।");
+    if (!settingsReady.current || checkingSteadfast || saving) return;
+    const pair = {
+      steadfast_api_key: settings.steadfast_api_key.trim(),
+      steadfast_secret_key: settings.steadfast_secret_key.trim(),
+    };
+    if (!pair.steadfast_api_key || !pair.steadfast_secret_key) {
+      toast.error("Steadfast-এর দুটি কী দিন।");
       return;
     }
     setCheckingSteadfast(true);
     try {
+      const changes = changedSiteSettings(pair, savedSettings.current);
+      if (Object.keys(changes).length) await saveSiteSettings(changes);
+      const stored = await api.from("site_settings").select("setting_key, setting_value")
+        .in("setting_key", [...steadfastKeys]);
+      if (stored.error || !stored.data || !steadfastKeys.every(key =>
+        stored.data.some(row => row.setting_key === key && row.setting_value === pair[key]))) {
+        toast.error("ডেটাবেসে দুটি কী মিলিয়ে দেখা যায়নি। পেজ রিফ্রেশ করুন।");
+        return;
+      }
+      savedSettings.current = { ...savedSettings.current, ...pair };
+      setSettings(current => ({ ...current, ...pair }));
+      toast.info(Object.keys(changes).length ? "নতুন কী ডেটাবেসে সেভ হয়েছে।" : "দুটি কী আগের সেভ করা মানের সঙ্গেই মিলেছে।");
       const { data, error } = await api.functions.invoke("verify-steadfast", { body: {} });
       if (error?.message === "Too many requests. Please try again later.") toast.error("এক মিনিট পর আবার যাচাই করুন।");
       else if (error || !data?.success) toast.error(error?.message || "সংযোগ যাচাই করা যায়নি।");
       else toast.success("Steadfast সেভ করা কী গ্রহণ করেছে। কোনো বুকিং করা হয়নি।");
+    } catch {
+      toast.error("Steadfast সেটিংস সেভ বা যাচাই করা যায়নি।");
     } finally {
       setCheckingSteadfast(false);
     }
@@ -732,6 +757,8 @@ const AdminSettings = () => {
       <div className="relative">
         <Input
           id={key}
+          disabled={checkingSteadfast && (key === "steadfast_api_key" || key === "steadfast_secret_key")}
+          autoComplete="new-password"
           type={showSecrets[key] ? "text" : "password"}
           value={settings[key]}
           onChange={(e) => setSettings({ ...settings, [key]: e.target.value })}
@@ -1984,8 +2011,8 @@ const AdminSettings = () => {
                       {renderSecretInput("steadfast_api_key", "API Key", "Enter Steadfast API Key")}
                       {renderSecretInput("steadfast_secret_key", "Secret Key", "Enter Steadfast Secret Key")}
                     </div>
-                    <Button type="button" variant="outline" disabled={checkingSteadfast} onClick={checkSteadfast}>
-                      {checkingSteadfast ? "যাচাই হচ্ছে…" : "Steadfast সংযোগ যাচাই করুন"}
+                    <Button type="button" variant="outline" disabled={saving || checkingSteadfast} onClick={checkSteadfast}>
+                      {checkingSteadfast ? "যাচাই হচ্ছে…" : steadfastChanged ? "Steadfast কী সেভ ও যাচাই করুন" : "Steadfast সংযোগ যাচাই করুন"}
                     </Button>
                   </CardContent>
                 </Card>
@@ -2891,7 +2918,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
               <div className="flex justify-end">
                 <Button
                   onClick={handleSaveSettings}
-                  disabled={saving}
+                  disabled={saving || checkingSteadfast}
                   className="bg-gradient-brand"
                 >
                   {saving ? (
