@@ -104,20 +104,34 @@ function steadfastHeaders(credentials: CourierCredentials) {
 
 export async function verifySteadfast(_request: Request, env: Env): Promise<Response> {
   const headers = steadfastHeaders(await settings(env));
+  const signal = AbortSignal.timeout(10_000);
+  let response: Response;
   try {
-    const response = await fetch(steadfastBase + "/get_balance", {
-      method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(10_000),
+    response = await fetch(steadfastBase + "/get_balance", {
+      method: "GET", headers, redirect: "error", signal,
     });
-    if (response.status === 429) throw new HttpError(429, "Steadfast অনুরোধের সীমা শেষ হয়েছে। পরে চেষ্টা করুন।");
-    if ([401, 403].includes(response.status)) throw new HttpError(422, "Steadfast সেভ করা কী দিয়ে অ্যাক্সেস দেয়নি।");
-    const result = await response.json<{ status?: number | string; current_balance?: unknown }>();
-    if (response.ok && Number(result.status) === 200 && result.current_balance != null) {
-      return json({ success: true });
-    }
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
+  } catch {
+    throw new HttpError(503, signal.aborted
+      ? "Steadfast ১০ সেকেন্ডের মধ্যে উত্তর দেয়নি।"
+      : "সাইটের সার্ভার থেকে Steadfast-এ সংযোগ করা যায়নি।");
   }
-  throw new HttpError(503, "Steadfast সংযোগ যাচাই করা যায়নি।");
+
+  const result = await response.json<{ status?: unknown; current_balance?: unknown }>().catch(() => null);
+  const status = response.ok && result?.status != null ? Number(result.status) : response.status;
+  if (status === 429) throw new HttpError(429, "Steadfast অনুরোধের সীমা শেষ হয়েছে। পরে চেষ্টা করুন।");
+  if (status === 401 || status === 403) {
+    throw new HttpError(422, `Steadfast অ্যাক্সেস দেয়নি (${status})। মার্চেন্ট প্যানেলে API অনুমতি ও কী যাচাই করুন।`);
+  }
+  if (!response.ok || status !== 200) {
+    const code = Number.isInteger(status) && status >= 400 && status <= 599 ? status : response.status;
+    throw new HttpError(503, `Steadfast থেকে অপ্রত্যাশিত উত্তর এসেছে (কোড ${code})।`);
+  }
+  const balance = result?.current_balance;
+  if ((typeof balance !== "number" && typeof balance !== "string") ||
+      String(balance).trim() === "" || !Number.isFinite(Number(balance))) {
+    throw new HttpError(503, "Steadfast উত্তর দিয়েছে, তবে ব্যালেন্সের তথ্য পাওয়া যায়নি।");
+  }
+  return json({ success: true });
 }
 
 async function sendToSteadfast(

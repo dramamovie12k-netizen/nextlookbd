@@ -699,7 +699,8 @@ const AdminSettings = () => {
     setCheckingSteadfast(true);
     try {
       const { data, error } = await api.functions.invoke("verify-steadfast", { body: {} });
-      if (error || !data?.success) toast.error(error?.message || "সংযোগ যাচাই করা যায়নি।");
+      if (error?.message === "Too many requests. Please try again later.") toast.error("এক মিনিট পর আবার যাচাই করুন।");
+      else if (error || !data?.success) toast.error(error?.message || "সংযোগ যাচাই করা যায়নি।");
       else toast.success("Steadfast সেভ করা কী গ্রহণ করেছে। কোনো বুকিং করা হয়নি।");
     } finally {
       setCheckingSteadfast(false);

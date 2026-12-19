@@ -45,6 +45,24 @@ describe('Steadfast connection check', () => {
     expect(batch).not.toHaveBeenCalled();
   });
 
+  it('accepts a numeric balance without a redundant status field', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ current_balance: '0.00' })));
+    const response = await verifySteadfast(input({}), fixture().env);
+    expect(await response.json()).toEqual({ success: true });
+  });
+
+  it.each([
+    [Response.json({ status: 401, message: 'private' }), 422, '401'],
+    [Response.json({ status: 429 }), 429, 'সীমা'],
+    [new Response('<html>private</html>', { status: 502 }), 503, '502'],
+    [Response.json({ current_balance: '' }), 503, 'ব্যালেন্স'],
+  ] as const)('handles response %# without leaking upstream data', async (response, status, text) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+    await expect(verifySteadfast(input({}), fixture().env)).rejects.toMatchObject({
+      status, message: expect.stringContaining(text),
+    });
+  });
+
   it('reports rejected credentials without retrying', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
     vi.stubGlobal('fetch', fetch);
