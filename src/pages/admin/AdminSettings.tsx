@@ -689,6 +689,23 @@ const AdminSettings = () => {
     });
   };
 
+  const [checkingSteadfast, setCheckingSteadfast] = useState(false);
+  const checkSteadfast = async () => {
+    if (["steadfast_api_key", "steadfast_secret_key"].some(key =>
+      settings[key as keyof AllSettings] !== (savedSettings.current[key] ?? ""))) {
+      toast.error("পরিবর্তিত কী আগে সেভ করুন।");
+      return;
+    }
+    setCheckingSteadfast(true);
+    try {
+      const { data, error } = await api.functions.invoke("verify-steadfast", { body: {} });
+      if (error || !data?.success) toast.error(error?.message || "সংযোগ যাচাই করা যায়নি।");
+      else toast.success("Steadfast সেভ করা কী গ্রহণ করেছে। কোনো বুকিং করা হয়নি।");
+    } finally {
+      setCheckingSteadfast(false);
+    }
+  };
+
   const [testingPixel, setTestingPixel] = useState<"meta" | "tiktok">();
   const testPixel = async (provider: "meta" | "tiktok") => {
     setTestingPixel(provider);
@@ -1966,6 +1983,9 @@ const AdminSettings = () => {
                       {renderSecretInput("steadfast_api_key", "API Key", "Enter Steadfast API Key")}
                       {renderSecretInput("steadfast_secret_key", "Secret Key", "Enter Steadfast Secret Key")}
                     </div>
+                    <Button type="button" variant="outline" disabled={checkingSteadfast} onClick={checkSteadfast}>
+                      {checkingSteadfast ? "যাচাই হচ্ছে…" : "Steadfast সংযোগ যাচাই করুন"}
+                    </Button>
                   </CardContent>
                 </Card>
 

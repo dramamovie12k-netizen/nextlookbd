@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { handle as dispatch } from '../../server/integrations/send-to-courier';
+import { handle as dispatch, verifySteadfast } from '../../server/integrations/send-to-courier';
 import { handle as ratio, normalizeCourierRatio } from '../../server/integrations/check-courier-ratio';
 import { handle as facebook } from '../../server/integrations/fb-conversions-api';
 import { handle as tiktok } from '../../server/integrations/tiktok-events-api';
@@ -32,6 +32,27 @@ function fixture(rows = settings, lock = true) {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+describe('Steadfast connection check', () => {
+  it('only reads the balance and never exposes it or books an order', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ status: 200, current_balance: 0 }));
+    vi.stubGlobal('fetch', fetch);
+    const { env, batch } = fixture();
+    const response = await verifySteadfast(input({ orderId }), env);
+    expect(await response.json()).toEqual({ success: true });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith('https://portal.packzy.com/api/v1/get_balance',
+      expect.objectContaining({ method: 'GET', redirect: 'error' }));
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('reports rejected credentials without retrying', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(verifySteadfast(input({}), fixture().env)).rejects.toMatchObject({ status: 422 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});
+
 describe('courier dispatch', () => {
   it('uses the D1 order amount and writes courier status and log only after confirmation', async () => {
     const { env, batch } = fixture();
@@ -39,9 +60,25 @@ describe('courier dispatch', () => {
     vi.stubGlobal('fetch', fetch);
     const result = await dispatch(input({ orderId, courier: 'steadfast', codAmount: 1, recipientName: 'Ignored' }), env);
     expect(result.status).toBe(200);
+    expect(fetch).toHaveBeenCalledWith('https://portal.packzy.com/api/v1/create_order', expect.objectContaining({
+      method: 'POST', redirect: 'error',
+      headers: expect.objectContaining({ 'Api-Key': 'test-key', 'Secret-Key': 'test-secret', Accept: 'application/json' }),
+    }));
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ cod_amount: 500, recipient_name: 'Customer fixture' });
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch.mock.calls[0][0]).toHaveLength(2);
+  });
+
+  it.each([401, 403, 422, 502])('handles Steadfast HTTP %i without resubmitting', async status => {
+    const { env, prepare, batch } = fixture();
+    const response = status === 422 ? Response.json({ status }) : new Response('Gateway', { status });
+    const fetch = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal('fetch', fetch);
+    await expect(dispatch(input({ orderId, courier: 'steadfast' }), env))
+      .rejects.toMatchObject({ status: status === 502 ? 502 : 422 });
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(status !== 502);
+    expect(batch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it('does not mark unconfirmed shipments as sent or issue duplicate bookings', async () => {

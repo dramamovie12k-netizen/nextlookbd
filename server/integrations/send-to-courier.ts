@@ -56,7 +56,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     SELECT ?,id,2147483647 FROM orders
     WHERE id=? AND status IN ('pending','confirmed','processing') AND coalesce(courier_id,'')=''
     ON CONFLICT(key) DO NOTHING RETURNING key`).bind(lockKey,orderId).first();
-  assert(lock, "Dispatch already started. Check the courier dashboard before retrying.", 409);
+  assert(lock, "আগে পাঠানোর চেষ্টা হয়েছে। আবার পাঠানোর আগে কুরিয়ার ড্যাশবোর্ডে ইনভয়েসটি যাচাই করুন।", 409);
   const details = {
     orderId,
     recipientName: order.customer_name,
@@ -93,6 +93,33 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   return json({ success: true, message: "অর্ডার কুরিয়ারে পাঠানো হয়েছে", ...result });
 }
 
+const steadfastBase = "https://portal.packzy.com/api/v1";
+
+function steadfastHeaders(credentials: CourierCredentials) {
+  const apiKey = credentials.steadfast_api_key?.trim();
+  const secret = credentials.steadfast_secret_key?.trim();
+  assert(apiKey && secret, "Steadfast API Key ও Secret Key সেভ করুন।", 422);
+  return { "Content-Type": "application/json", Accept: "application/json", "Api-Key": apiKey, "Secret-Key": secret };
+}
+
+export async function verifySteadfast(_request: Request, env: Env): Promise<Response> {
+  const headers = steadfastHeaders(await settings(env));
+  try {
+    const response = await fetch(steadfastBase + "/get_balance", {
+      method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 429) throw new HttpError(429, "Steadfast অনুরোধের সীমা শেষ হয়েছে। পরে চেষ্টা করুন।");
+    if ([401, 403].includes(response.status)) throw new HttpError(422, "Steadfast সেভ করা কী দিয়ে অ্যাক্সেস দেয়নি।");
+    const result = await response.json<{ status?: number | string; current_balance?: unknown }>();
+    if (response.ok && Number(result.status) === 200 && result.current_balance != null) {
+      return json({ success: true });
+    }
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+  }
+  throw new HttpError(503, "Steadfast সংযোগ যাচাই করা যায়নি।");
+}
+
 async function sendToSteadfast(
   credentials: CourierCredentials,
   data: {
@@ -104,20 +131,11 @@ async function sendToSteadfast(
     note?: string;
   }
 ) {
-  const { steadfast_api_key, steadfast_secret_key } = credentials;
-
-  if (!steadfast_api_key || !steadfast_secret_key) {
-    throw new Error("Steadfast API credentials not configured");
-  }
-
-  const response = await fetch("https://portal.steadfast.com.bd/api/v1/create_order", {
+  const response = await fetch(steadfastBase + "/create_order", {
     method: "POST",
+    redirect: "error",
     signal: AbortSignal.timeout(12_000),
-    headers: {
-      "Content-Type": "application/json",
-      "Api-Key": steadfast_api_key,
-      "Secret-Key": steadfast_secret_key,
-    },
+    headers: steadfastHeaders(credentials),
     body: JSON.stringify({
       invoice: data.orderId.slice(0, 8).toUpperCase(),
       recipient_name: data.recipientName,
@@ -128,11 +146,20 @@ async function sendToSteadfast(
     }),
   });
 
-  const result = await response.json<{status?:number;consignment?:{consignment_id:string|number;tracking_code:string};message?:string}>();
-
-  if (!response.ok || result.status !== 200) {
-    const status = response.ok ? result.status : response.status;
-    if (status && [400, 401, 403, 422].includes(status)) throw new HttpError(422, "Steadfast rejected the booking. Check the settings and order details.");
+  // Only release the reservation on an explicit rejection. A lost reply
+  // may still represent a successful booking.
+  if (response.status === 401 || response.status === 403) {
+    throw new HttpError(422, "Steadfast অ্যাক্সেস প্রত্যাখ্যান করেছে। API Key ও Secret Key যাচাই করুন।");
+  }
+  const result = await response.json<{
+    status?: number | string;
+    consignment?: { consignment_id: string | number; tracking_code: string };
+  }>();
+  const status = response.ok ? Number(result.status) : response.status;
+  if (!result.consignment?.consignment_id && [400, 401, 403, 422].includes(status)) {
+    throw new HttpError(422, "Steadfast বুকিং গ্রহণ করেনি। কুরিয়ার সেটিংস ও অর্ডারের তথ্য যাচাই করুন।");
+  }
+  if (!response.ok || status !== 200) {
     throw new HttpError(502, "Steadfast did not confirm the booking");
   }
 

@@ -6,7 +6,11 @@ async function call(path:string,body?:unknown,method=body===undefined?'GET':'POS
     const result=await response.json() as Record<string,any>;
     if(!response.ok||result.error){const message=typeof result.error==='string'?result.error:result.error?.message;return {data:null,error:Object.assign(new Error(message||'Request failed'),{code:result.error?.code,status:response.status})};}
     return result.data!==undefined?{data:result.data,error:null,count:result.count}:{data:result,error:null};
-  } catch {return {data:null,error:new Error('Cannot reach the application API. Run the Pages Functions server or try again later.')};}
+  } catch {
+    if (path === 'functions/send-to-courier') {
+      return {data:null,error:new Error('বুকিং নিশ্চিত করা যায়নি। আবার পাঠানোর আগে কুরিয়ার ড্যাশবোর্ডে ইনভয়েসটি খুঁজুন।')};
+    }
+    return {data:null,error:new Error('Cannot reach the application API. Run the Pages Functions server or try again later.')};}
 }
 const listeners=new Set<(event:AuthEvent,session:Session|null)=>void>();
 const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('shop-auth'):null;

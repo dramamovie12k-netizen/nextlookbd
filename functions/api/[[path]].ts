@@ -7,13 +7,14 @@ import { rpc } from '../../server/rpc';
 import { guardDynamicRequest } from '../../server/requestGuard';
 import { handle as facebook } from '../../server/integrations/fb-conversions-api';
 import { handle as tiktok } from '../../server/integrations/tiktok-events-api';
-import { handle as courier } from '../../server/integrations/send-to-courier';
+import { handle as courier, verifySteadfast } from '../../server/integrations/send-to-courier';
 import { handle as ratio } from '../../server/integrations/check-courier-ratio';
 
 const integrationHandlers: Record<string, (request: Request, env: Env) => Promise<Response>> = {
   'fb-conversions-api': facebook,
   'tiktok-events-api': tiktok,
   'send-to-courier': courier,
+  'verify-steadfast': verifySteadfast,
   'check-courier-ratio': ratio,
 };
 
@@ -74,6 +75,10 @@ export const onRequest: PagesFunction<Env> = async ({request,env,waitUntil}) => 
         await rateLimit(env,'function:'+name+':'+ipAddress(request),120,60);
         if(name==='get-client-ip')response=json({ip:ipAddress(request)});
         else {
+          if(name==='verify-steadfast') {
+            assert(admin(user),'Admin access required',403);
+            await rateLimit(env,'steadfast-verify',1,60);
+          }
           if(['send-to-courier','check-courier-ratio'].includes(name))assert(staff(user),'Staff access required',403);
           if(['fb-conversions-api','tiktok-events-api'].includes(name)) {
             assert(typeof input.event_name==='string'&&input.event_name.length<=100,'Event name required');
