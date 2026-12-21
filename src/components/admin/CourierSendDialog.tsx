@@ -38,6 +38,18 @@ const CourierSendDialog = ({ open, onOpenChange, order }: CourierSendDialogProps
   useEffect(() => { setCityId(""); setZoneId(""); }, [order?.id, open]);
   const validPathaoLocation = [cityId, zoneId].every(id => /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)));
 
+  const checkInvoice = async () => {
+    if (!order || sending) return;
+    setSending("checking");
+    try {
+      const { data, error } = await api.functions.invoke("check-steadfast-invoice", { body: { orderId: order.id } });
+      if (error) toast.error(error.status === 429 ? "এক মিনিট পরে আবার যাচাই করুন।" : error.message);
+      else toast.info(data.message);
+    } finally {
+      setSending(null);
+    }
+  };
+
   const handleSendToCourier = async (courier: "steadfast" | "pathao") => {
     if (!order) return;
 
@@ -88,6 +100,11 @@ const CourierSendDialog = ({ open, onOpenChange, order }: CourierSendDialogProps
           </DialogDescription>
         </DialogHeader>
 
+        {(!alreadySent || order.courier_id === "steadfast") && (
+          <Button type="button" variant="outline" disabled={sending !== null} onClick={checkInvoice}>
+            {sending === "checking" ? "যাচাই হচ্ছে…" : "Steadfast ইনভয়েস যাচাই করুন"}
+          </Button>
+        )}
         {alreadySent ? (
           <div className="bg-muted p-4 rounded-lg text-center">
             <p className="text-muted-foreground">

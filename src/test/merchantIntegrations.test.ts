@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { handle as dispatch, verifySteadfast } from '../../server/integrations/send-to-courier';
+import { handle as dispatch, verifySteadfast, checkSteadfastInvoice } from '../../server/integrations/send-to-courier';
 import { handle as ratio, normalizeCourierRatio } from '../../server/integrations/check-courier-ratio';
 import { handle as facebook } from '../../server/integrations/fb-conversions-api';
 import { handle as tiktok } from '../../server/integrations/tiktok-events-api';
@@ -16,13 +16,13 @@ const settings = [
 function input(body: object) {
   return new Request('https://shop.example/api/functions/test', { method: 'POST', body: JSON.stringify(body) });
 }
-function fixture(rows = settings, lock = true) {
+function fixture(rows = settings, lock = true, stored = { ...order, locked: 0, courier_consignment_id: "" }) {
   const batch = vi.fn().mockResolvedValue([{ meta: { changes: 1 } }, { meta: { changes: 1 } }]);
   const prepare = vi.fn((sql: string) => ({
     bind: (...values: unknown[]) => ({
       sql, values,
       first: async () => sql.includes('INSERT INTO checkout_guards') ? (lock ? { key: 'reserved' } : null)
-        : sql.includes('FROM orders') ? order : { setting_value: 'ratio-fixture' },
+        : sql.includes('FROM orders') ? stored : { setting_value: 'ratio-fixture' },
       all: async () => ({ results: rows }),
       run: async () => ({ success: true }),
     }),
@@ -71,6 +71,39 @@ describe('Steadfast connection check', () => {
   });
 });
 
+describe('Steadfast invoices', () => {
+  it('does not query the merchant for an unsent order', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    await checkSteadfastInvoice(input({ orderId }), fixture().env);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([['', 'status_by_invoice/12D2CC9C'], ['123', 'status_by_cid/123']])('checks the stored reference %s', async (cid, route) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ status: 200, delivery_status: 'pending' }));
+    vi.stubGlobal('fetch', fetch);
+    const { env, batch } = fixture(settings, true, { ...order, locked: 1, courier_consignment_id: cid });
+    const response = await checkSteadfastInvoice(input({ orderId, invoice: 'OTHER' }), env);
+    expect(await response.json()).toMatchObject({ message: expect.stringContaining('pending') });
+    expect(fetch).toHaveBeenCalledWith('https://portal.packzy.com/api/v1/' + route, expect.objectContaining({ method: 'GET' }));
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('keeps a reservation when invoice access returns HTML 401', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>', { status: 401 })));
+    const { env, prepare } = fixture(settings, true, { ...order, locked: 1, courier_consignment_id: '' });
+    await expect(checkSteadfastInvoice(input({ orderId }), env)).rejects.toMatchObject({ status: 409 });
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE'))).toBe(false);
+  });
+
+  it('does not unlock a duplicate invoice', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 422, errors: { invoice: ['already taken'] } })));
+    const { env, prepare } = fixture();
+    await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 409 });
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE'))).toBe(false);
+  });
+});
+
 describe('courier dispatch', () => {
   it('uses the D1 order amount and writes courier status and log only after confirmation', async () => {
     const { env, batch } = fixture();
@@ -82,7 +115,7 @@ describe('courier dispatch', () => {
       method: 'POST', redirect: 'error',
       headers: expect.objectContaining({ 'Api-Key': 'test-key', 'Secret-Key': 'test-secret', Accept: 'application/json' }),
     }));
-    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ cod_amount: 500, recipient_name: 'Customer fixture' });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ invoice: '12D2CC9C', cod_amount: 500, recipient_name: 'Customer fixture' });
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch.mock.calls[0][0]).toHaveLength(2);
   });

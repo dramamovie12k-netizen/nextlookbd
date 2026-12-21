@@ -84,6 +84,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   } catch (error) {
     // A timeout or lost reply can follow a successful booking. Retain the lock
     // until the courier dashboard has been checked.
+    if (error instanceof HttpError && error.status === 409) throw error;
     if (error instanceof HttpError && error.status === 422) {
       await env.DB.prepare("DELETE FROM checkout_guards WHERE key=?").bind(lockKey).run();
       throw error;
@@ -100,6 +101,41 @@ function steadfastHeaders(credentials: CourierCredentials) {
   const secret = credentials.steadfast_secret_key?.trim();
   assert(apiKey && secret, "Steadfast API Key ও Secret Key সেভ করুন।", 422);
   return { "Content-Type": "application/json", Accept: "application/json", "Api-Key": apiKey, "Secret-Key": secret };
+}
+
+function steadfastInvoice(id: string) {
+  return id.slice(0, 8).toUpperCase();
+}
+
+export async function checkSteadfastInvoice(req: Request, env: Env): Promise<Response> {
+  const { orderId } = await req.json<{ orderId?: string }>();
+  assert(typeof orderId === "string" && /^[0-9a-f-]{36}$/i.test(orderId), "Invalid order ID");
+  const order = await env.DB.prepare(`SELECT id,status,courier_id,courier_consignment_id,
+    EXISTS(SELECT 1 FROM checkout_guards WHERE key='courier:'||orders.id AND order_id=orders.id) AS locked
+    FROM orders WHERE id=?`).bind(orderId).first<StoredOrder & { locked: number }>();
+  assert(order, "Order not found", 404);
+  assert(!order.courier_id || order.courier_id === "steadfast", "অন্য কুরিয়ারের অর্ডার।", 409);
+  const invoice = steadfastInvoice(order.id);
+  const cid = order.courier_consignment_id;
+  if (!cid && !order.locked && !order.courier_id) {
+    return json({ message: "এই অর্ডারের জন্য সাইটে কোনো বুকিং রেকর্ড নেই।" });
+  }
+  const headers = steadfastHeaders(await settings(env));
+  const path = cid ? "status_by_cid/" + encodeURIComponent(cid) : "status_by_invoice/" + invoice;
+  const response = await fetch(steadfastBase + "/" + path, {
+    method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  assert(response, "Steadfast-এ পৌঁছানো যায়নি। পুনরায় বুকিং করবেন না।", 503);
+  const result = await response.json().catch(() => null) as {status?: number | string; delivery_status?: string} | null;
+  const code = response.ok ? Number(result?.status ?? response.status) : response.status;
+  if ([401, 403, 404].includes(code)) {
+    throw new HttpError(409, `ইনভয়েস ${invoice} যাচাই হয়নি (${code})। আবার পাঠানোর আগে একই মার্চেন্ট প্রোফাইলে খুঁজুন।`);
+  }
+  const status = result?.delivery_status;
+  assert(code === 200 && typeof status === "string" && /^[a-z_]{2,60}$/i.test(status)
+    && !["unknown", "not_found"].includes(status.toLowerCase()),
+    "বুকিং নিশ্চিত হয়নি। আবার পাঠানোর আগে Steadfast ড্যাশবোর্ড দেখুন।", 503);
+  return json({ message: `Steadfast · ${invoice} · ${status}` });
 }
 
 export async function verifySteadfast(_request: Request, env: Env): Promise<Response> {
@@ -151,7 +187,7 @@ async function sendToSteadfast(
     signal: AbortSignal.timeout(12_000),
     headers: steadfastHeaders(credentials),
     body: JSON.stringify({
-      invoice: data.orderId.slice(0, 8).toUpperCase(),
+      invoice: steadfastInvoice(data.orderId),
       recipient_name: data.recipientName,
       recipient_phone: data.recipientPhone,
       recipient_address: data.recipientAddress,
@@ -170,6 +206,12 @@ async function sendToSteadfast(
     consignment?: { consignment_id: string | number; tracking_code: string };
   }>();
   const status = response.ok ? Number(result.status) : response.status;
+  // An existing invoice can mean the first attempt succeeded. Never release its lock.
+  const rejection = result as { message?: unknown; errors?: { invoice?: unknown } };
+  if (!result.consignment?.consignment_id && (rejection.errors?.invoice ||
+      /duplicate|already (?:exists|used|taken|been taken)/i.test(String(rejection.message)))) {
+    throw new HttpError(409, "ইনভয়েসটি আগে ব্যবহার হয়ে থাকতে পারে। Steadfast-এ যাচাই করুন।");
+  }
   if (!result.consignment?.consignment_id && [400, 401, 403, 422].includes(status)) {
     throw new HttpError(422, "Steadfast বুকিং গ্রহণ করেনি। কুরিয়ার সেটিংস ও অর্ডারের তথ্য যাচাই করুন।");
   }
