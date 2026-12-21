@@ -84,7 +84,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   } catch (error) {
     // A timeout or lost reply can follow a successful booking. Retain the lock
     // until the courier dashboard has been checked.
-    if (error instanceof HttpError && error.status === 409) throw error;
+    if (error instanceof HttpError && [409, 502].includes(error.status)) throw error;
     if (error instanceof HttpError && error.status === 422) {
       await env.DB.prepare("DELETE FROM checkout_guards WHERE key=?").bind(lockKey).run();
       throw error;
@@ -100,7 +100,7 @@ function steadfastHeaders(credentials: CourierCredentials) {
   const apiKey = credentials.steadfast_api_key?.trim();
   const secret = credentials.steadfast_secret_key?.trim();
   assert(apiKey && secret, "Steadfast API Key ও Secret Key সেভ করুন।", 422);
-  return { "Content-Type": "application/json", Accept: "application/json", "Api-Key": apiKey, "Secret-Key": secret };
+  return { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "NextlookBD/1.0", "Api-Key": apiKey, "Secret-Key": secret };
 }
 
 function steadfastInvoice(id: string) {
@@ -181,10 +181,11 @@ async function sendToSteadfast(
     note?: string;
   }
 ) {
+  const signal = AbortSignal.timeout(25_000);
   const response = await fetch(steadfastBase + "/create_order", {
     method: "POST",
     redirect: "error",
-    signal: AbortSignal.timeout(12_000),
+    signal,
     headers: steadfastHeaders(credentials),
     body: JSON.stringify({
       invoice: steadfastInvoice(data.orderId),
@@ -194,6 +195,10 @@ async function sendToSteadfast(
       cod_amount: data.codAmount,
       note: data.note || "",
     }),
+  }).catch(() => {
+    throw new HttpError(502, signal.aborted
+      ? "২৫ সেকেন্ডে Steadfast উত্তর দেয়নি। আবার পাঠানোর আগে ইনভয়েস যাচাই করুন।"
+      : "Steadfast-এর সঙ্গে সংযোগ ব্যর্থ হয়েছে। আবার পাঠানোর আগে ইনভয়েস যাচাই করুন।");
   });
 
   // Only release the reservation on an explicit rejection. A lost reply
@@ -201,10 +206,16 @@ async function sendToSteadfast(
   if (response.status === 401 || response.status === 403) {
     throw new HttpError(422, "Steadfast অ্যাক্সেস প্রত্যাখ্যান করেছে। API Key ও Secret Key যাচাই করুন।");
   }
+  if ([404, 405, 413, 415, 429].includes(response.status)) {
+    throw new HttpError(422, response.status === 429
+      ? "Steadfast অনুরোধের সীমা শেষ হয়েছে। পরে চেষ্টা করুন।"
+      : `Steadfast বুকিং গ্রহণ করেনি (HTTP ${response.status})।`);
+  }
   const result = await response.json<{
     status?: number | string;
     consignment?: { consignment_id: string | number; tracking_code: string };
-  }>();
+  }>().catch(() => null);
+  assert(result, `Steadfast-এর উত্তর পড়া যায়নি (HTTP ${response.status})। আবার পাঠানোর আগে ইনভয়েস যাচাই করুন।`, 502);
   const status = response.ok ? Number(result.status) : response.status;
   // An existing invoice can mean the first attempt succeeded. Never release its lock.
   const rejection = result as { message?: unknown; errors?: { invoice?: unknown } };
@@ -215,8 +226,11 @@ async function sendToSteadfast(
   if (!result.consignment?.consignment_id && [400, 401, 403, 422].includes(status)) {
     throw new HttpError(422, "Steadfast বুকিং গ্রহণ করেনি। কুরিয়ার সেটিংস ও অর্ডারের তথ্য যাচাই করুন।");
   }
+  if (status === 429 && !result.consignment?.consignment_id) {
+    throw new HttpError(422, "Steadfast অনুরোধের সীমা শেষ হয়েছে। পরে চেষ্টা করুন।");
+  }
   if (!response.ok || status !== 200) {
-    throw new HttpError(502, "Steadfast did not confirm the booking");
+    throw new HttpError(502, `Steadfast বুকিং নিশ্চিত করেনি (HTTP ${response.status})। ইনভয়েস যাচাই করুন।`);
   }
 
   return {

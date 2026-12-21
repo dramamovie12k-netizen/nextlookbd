@@ -120,7 +120,7 @@ describe('courier dispatch', () => {
     expect(batch.mock.calls[0][0]).toHaveLength(2);
   });
 
-  it.each([401, 403, 422, 502])('handles Steadfast HTTP %i without resubmitting', async status => {
+  it.each([401, 403, 404, 405, 413, 415, 422, 429, 502])('handles Steadfast HTTP %i without resubmitting', async status => {
     const { env, prepare, batch } = fixture();
     const response = status === 422 ? Response.json({ status }) : new Response('Gateway', { status });
     const fetch = vi.fn().mockResolvedValue(response);
@@ -128,6 +128,16 @@ describe('courier dispatch', () => {
     await expect(dispatch(input({ orderId, courier: 'steadfast' }), env))
       .rejects.toMatchObject({ status: status === 502 ? 502 : 422 });
     expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(status !== 502);
+    expect(batch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('preserves the booking guard on connection loss and sends only once', async () => {
+    const { env, prepare, batch } = fixture();
+    const fetch = vi.fn().mockRejectedValue(new TypeError('connection lost'));
+    vi.stubGlobal('fetch', fetch);
+    await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 502 });
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE'))).toBe(false);
     expect(batch).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledOnce();
   });
