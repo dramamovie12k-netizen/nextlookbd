@@ -1,3 +1,4 @@
+import { courierInvoice } from '../../shared/courierInvoice';
 import { Env, HttpError, assert, json, settings, rateLimit } from '../core';
 
 type Courier = "steadfast" | "pathao";
@@ -13,6 +14,8 @@ interface StoredOrder {
   courier_id: string | null;
   courier_consignment_id: string | null;
   courier_tracking_code: string | null;
+  courier_sent_at: string | null;
+  logged: number;
 }
 
 interface CourierCredentials {
@@ -32,13 +35,16 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   assert(typeof orderId === "string" && /^[0-9a-f-]{36}$/i.test(orderId), "Invalid order ID");
   assert(courier === "steadfast" || courier === "pathao", "Invalid courier");
   const order = await env.DB.prepare(`SELECT id,status,customer_name,customer_phone,customer_address,total_amount,notes,
-    courier_id,courier_consignment_id,courier_tracking_code FROM orders WHERE id=?`).bind(orderId).first<StoredOrder>();
+    courier_id,courier_consignment_id,courier_tracking_code,courier_sent_at,
+    EXISTS(SELECT 1 FROM order_logs WHERE order_id=orders.id AND action='courier_sent') AS logged
+    FROM orders WHERE id=?`).bind(orderId).first<StoredOrder>();
   assert(order, "Order not found", 404);
   if (order.courier_id && order.courier_consignment_id) {
     return json({ success: true, message: "অর্ডারটি ইতিমধ্যে কুরিয়ারে পাঠানো হয়েছে",
-      consignmentId: order.courier_consignment_id, trackingCode: order.courier_tracking_code });
+      courier: order.courier_id, consignmentId: order.courier_consignment_id, trackingCode: order.courier_tracking_code });
   }
-  assert(!order.courier_id && ['pending','confirmed','processing'].includes(order.status),
+  assert(!order.courier_id && !order.courier_consignment_id && !order.courier_tracking_code &&
+    !order.courier_sent_at && !order.logged && ['pending','confirmed','processing'].includes(order.status),
     "This order cannot be dispatched. Check its courier and status.", 409);
 
   const credentials: CourierCredentials = await settings(env);
@@ -51,14 +57,6 @@ export async function handle(req: Request, env: Env): Promise<Response> {
       credentials.pathao_password && /^[1-9]\d*$/.test(credentials.pathao_store_id ?? ""), "Configure Pathao credentials and store ID first", 503);
   }
 
-  const lockKey = "courier:" + orderId;
-  const lock = await env.DB.prepare(`INSERT INTO checkout_guards(key,order_id,expires_at)
-    SELECT ?,id,2147483647 FROM orders
-    WHERE id=? AND status IN ('pending','confirmed','processing') AND coalesce(courier_id,'')=''
-      AND coalesce(courier_consignment_id,'')='' AND coalesce(courier_tracking_code,'')='' AND courier_sent_at IS NULL
-      AND NOT EXISTS(SELECT 1 FROM order_logs WHERE order_id=orders.id AND action='courier_sent')
-    ON CONFLICT(key) DO NOTHING RETURNING key`).bind(lockKey,orderId).first();
-  assert(lock, "আগে পাঠানোর চেষ্টা হয়েছে। আবার পাঠানোর আগে কুরিয়ার ড্যাশবোর্ডে ইনভয়েসটি যাচাই করুন।", 409);
   const details = {
     orderId,
     recipientName: order.customer_name,
@@ -76,21 +74,17 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     const sentAt = new Date().toISOString();
     const [updated, logged] = await env.DB.batch([
       env.DB.prepare(`UPDATE orders SET courier_id=?,courier_consignment_id=?,courier_tracking_code=?,courier_sent_at=?,
-        status=CASE WHEN status IN ('pending','confirmed','processing') THEN 'shipped' ELSE status END WHERE id=?`)
+        status=CASE WHEN status IN ('pending','confirmed','processing') THEN 'shipped' ELSE status END WHERE id=?
+        AND coalesce(courier_id,'')='' AND coalesce(courier_consignment_id,'')=''`)
         .bind(courier,result.consignmentId,result.trackingCode,sentAt,orderId),
       env.DB.prepare(`INSERT INTO order_logs(order_id,action,new_status,notes)
-        SELECT id,'courier_sent',status,? FROM orders WHERE id=?`)
-        .bind("Courier: " + courier + " · " + result.consignmentId,orderId),
+        SELECT id,'courier_sent',status,? FROM orders WHERE id=? AND courier_id=? AND courier_consignment_id=?
+        AND NOT EXISTS(SELECT 1 FROM order_logs WHERE order_id=orders.id AND action='courier_sent')`)
+        .bind("Courier: " + courier + " · " + result.consignmentId,orderId,courier,result.consignmentId),
     ]);
     assert(updated.meta.changes > 0 && logged.meta.changes > 0, "Courier confirmation could not be linked to the order", 502);
   } catch (error) {
-    // A timeout or lost reply can follow a successful booking. Retain the lock
-    // until the courier dashboard has been checked.
-    if (error instanceof HttpError && [409, 502].includes(error.status)) throw error;
-    if (error instanceof HttpError && error.status === 422) {
-      await env.DB.prepare("DELETE FROM checkout_guards WHERE key=?").bind(lockKey).run();
-      throw error;
-    }
+    if (error instanceof HttpError) throw error;
     throw new HttpError(502, "Dispatch could not be confirmed. Check the courier dashboard before retrying.");
   }
   return json({ success: true, message: "অর্ডার কুরিয়ারে পাঠানো হয়েছে", ...result });
@@ -105,22 +99,17 @@ function steadfastHeaders(credentials: CourierCredentials) {
   return { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "NextlookBD/1.0", "Api-Key": apiKey, "Secret-Key": secret };
 }
 
-function steadfastInvoice(id: string) {
-  return id.slice(0, 8).toUpperCase();
-}
-
 export async function checkSteadfastInvoice(req: Request, env: Env): Promise<Response> {
   const { orderId } = await req.json<{ orderId?: string }>();
   assert(typeof orderId === "string" && /^[0-9a-f-]{36}$/i.test(orderId), "Invalid order ID");
   const order = await env.DB.prepare(`SELECT id,status,courier_id,courier_consignment_id,courier_tracking_code,courier_sent_at,
-    EXISTS(SELECT 1 FROM order_logs WHERE order_id=orders.id AND action='courier_sent') AS logged,
-    EXISTS(SELECT 1 FROM checkout_guards WHERE key='courier:'||orders.id AND order_id=orders.id) AS locked
-    FROM orders WHERE id=?`).bind(orderId).first<StoredOrder & { locked: number; logged: number; courier_sent_at: string | null }>();
+    EXISTS(SELECT 1 FROM order_logs WHERE order_id=orders.id AND action='courier_sent') AS logged
+    FROM orders WHERE id=?`).bind(orderId).first<StoredOrder>();
   assert(order, "Order not found", 404);
   assert(!order.courier_id || order.courier_id === "steadfast", "অন্য কুরিয়ারের অর্ডার।", 409);
-  const invoice = steadfastInvoice(order.id);
+  const invoice = courierInvoice(order.id);
   const cid = order.courier_consignment_id;
-  if (!cid && !order.locked && !order.courier_id && !order.courier_tracking_code && !order.courier_sent_at && !order.logged) {
+  if (!cid && !order.courier_id && !order.courier_tracking_code && !order.courier_sent_at && !order.logged) {
     const ready = ["pending", "confirmed", "processing"].includes(order.status);
     return json({ ready, invoice, message: ready ? "" : "এই অর্ডারের বর্তমান অবস্থায় কুরিয়ারে পাঠানো যাবে না।" });
   }
@@ -194,7 +183,7 @@ async function sendToSteadfast(
     signal,
     headers: steadfastHeaders(credentials),
     body: JSON.stringify({
-      invoice: steadfastInvoice(data.orderId),
+      invoice: courierInvoice(data.orderId),
       recipient_name: data.recipientName,
       recipient_phone: data.recipientPhone,
       recipient_address: data.recipientAddress,
@@ -207,8 +196,6 @@ async function sendToSteadfast(
       : "Steadfast-এর সঙ্গে সংযোগ ব্যর্থ হয়েছে। আবার পাঠানোর আগে ইনভয়েস যাচাই করুন।");
   });
 
-  // Only release the reservation on an explicit rejection. A lost reply
-  // may still represent a successful booking.
   if (response.status === 401 || response.status === 403) {
     throw new HttpError(422, "Steadfast অ্যাক্সেস প্রত্যাখ্যান করেছে। API Key ও Secret Key যাচাই করুন।");
   }
@@ -223,7 +210,7 @@ async function sendToSteadfast(
   }>().catch(() => null);
   assert(result, `Steadfast-এর উত্তর পড়া যায়নি (HTTP ${response.status})। আবার পাঠানোর আগে ইনভয়েস যাচাই করুন।`, 502);
   const status = response.ok ? Number(result.status) : response.status;
-  // An existing invoice can mean the first attempt succeeded. Never release its lock.
+  // Never retry a duplicate invoice using a different number.
   const rejection = result as { message?: unknown; errors?: { invoice?: unknown } };
   if (!result.consignment?.consignment_id && (rejection.errors?.invoice ||
       /duplicate|already (?:exists|used|taken|been taken)/i.test(String(rejection.message)))) {
@@ -300,7 +287,7 @@ async function sendToPathao(
     },
     body: JSON.stringify({
       store_id: Number(pathao_store_id),
-      merchant_order_id: data.orderId.slice(0, 8).toUpperCase(),
+      merchant_order_id: courierInvoice(data.orderId),
       recipient_name: data.recipientName,
       recipient_phone: data.recipientPhone,
       recipient_address: data.recipientAddress,

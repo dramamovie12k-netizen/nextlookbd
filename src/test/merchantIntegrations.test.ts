@@ -16,13 +16,12 @@ const settings = [
 function input(body: object) {
   return new Request('https://shop.example/api/functions/test', { method: 'POST', body: JSON.stringify(body) });
 }
-function fixture(rows = settings, lock = true, stored = { ...order, locked: 0, courier_consignment_id: "" }) {
+function fixture(rows = settings, stored: typeof order & { logged?: boolean; courier_id?: string; courier_consignment_id?: string } = order) {
   const batch = vi.fn().mockResolvedValue([{ meta: { changes: 1 } }, { meta: { changes: 1 } }]);
   const prepare = vi.fn((sql: string) => ({
     bind: (...values: unknown[]) => ({
       sql, values,
-      first: async () => sql.includes('INSERT INTO checkout_guards') ? (lock ? { key: 'reserved' } : null)
-        : sql.includes('INSERT INTO request_limits') ? { attempts: 1 }
+      first: async () => sql.includes('INSERT INTO request_limits') ? { attempts: 1 }
         : sql.includes('FROM orders') ? stored : { setting_value: 'ratio-fixture' },
       all: async () => ({ results: rows }),
       run: async () => ({ success: true }),
@@ -84,7 +83,7 @@ describe('Steadfast invoices', () => {
   it('blocks a cancelled order without contacting Steadfast', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    const { env } = fixture(settings, true, { ...order, status: 'cancelled', locked: 0, courier_consignment_id: '' });
+    const { env } = fixture(settings, { ...order, status: 'cancelled', courier_consignment_id: '' });
     const result = await checkSteadfastInvoice(input({ orderId }), env);
     expect(await result.json()).toMatchObject({ ready: false });
     expect(fetch).not.toHaveBeenCalled();
@@ -93,25 +92,25 @@ describe('Steadfast invoices', () => {
   it.each([['', 'status_by_invoice/12D2CC9C'], ['123', 'status_by_cid/123']])('checks the stored reference %s', async (cid, route) => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ status: 200, delivery_status: 'pending' }));
     vi.stubGlobal('fetch', fetch);
-    const { env, batch } = fixture(settings, true, { ...order, locked: 1, courier_consignment_id: cid });
+    const { env, batch } = fixture(settings, { ...order, logged: true, courier_consignment_id: cid });
     const response = await checkSteadfastInvoice(input({ orderId, invoice: 'OTHER' }), env);
     expect(await response.json()).toMatchObject({ message: expect.stringContaining('pending') });
     expect(fetch).toHaveBeenCalledWith('https://portal.packzy.com/api/v1/' + route, expect.objectContaining({ method: 'GET' }));
     expect(batch).not.toHaveBeenCalled();
   });
 
-  it('keeps a reservation when invoice access returns HTML 401', async () => {
+  it('does not change booking state on invoice HTTP 401', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>', { status: 401 })));
-    const { env, prepare } = fixture(settings, true, { ...order, locked: 1, courier_consignment_id: '' });
+    const { env, prepare } = fixture(settings, { ...order, logged: true, courier_consignment_id: '' });
     await expect(checkSteadfastInvoice(input({ orderId }), env)).rejects.toMatchObject({ status: 409 });
-    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(false);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('checkout_guards'))).toBe(false);
   });
 
-  it('does not unlock a duplicate invoice', async () => {
+  it('does not resubmit a duplicate invoice', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 422, errors: { invoice: ['already taken'] } })));
     const { env, prepare } = fixture();
     await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 409 });
-    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(false);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('checkout_guards'))).toBe(false);
   });
 });
 
@@ -138,17 +137,17 @@ describe('courier dispatch', () => {
     vi.stubGlobal('fetch', fetch);
     await expect(dispatch(input({ orderId, courier: 'steadfast' }), env))
       .rejects.toMatchObject({ status: status === 502 ? 502 : 422 });
-    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(status !== 502);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('checkout_guards'))).toBe(false);
     expect(batch).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('preserves the booking guard on connection loss and sends only once', async () => {
+  it('does not retry or lock on connection loss', async () => {
     const { env, prepare, batch } = fixture();
     const fetch = vi.fn().mockRejectedValue(new TypeError('connection lost'));
     vi.stubGlobal('fetch', fetch);
     await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 502 });
-    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(false);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('checkout_guards'))).toBe(false);
     expect(batch).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledOnce();
   });
@@ -159,11 +158,33 @@ describe('courier dispatch', () => {
     const { env, batch } = fixture();
     await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 502 });
     expect(batch).not.toHaveBeenCalled();
-    await expect(dispatch(input({ orderId, courier: 'steadfast' }), fixture(settings, false).env))
+    await expect(dispatch(input({ orderId, courier: 'steadfast' }), fixture(settings, { ...order, logged: true }).env))
       .rejects.toMatchObject({ status: 409 });
     expect(fetch).toHaveBeenCalledOnce();
     await expect(dispatch(input({ orderId, courier: 'pathao' }), env)).rejects.toMatchObject({ status: 400 });
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('uses the same invoice after a failure without reserving it in D1', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(
+      Response.json({ status: 200, consignment: { consignment_id: 45, tracking_code: 'OK' } }));
+    vi.stubGlobal('fetch', fetch);
+    const { env, prepare } = fixture();
+    const request = () => dispatch(input({ orderId, courier: 'steadfast' }), env);
+    await expect(request()).rejects.toMatchObject({ status: 502 });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect((await request()).status).toBe(200);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).invoice)).toEqual(['12D2CC9C','12D2CC9C']);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('checkout_guards'))).toBe(false);
+  });
+
+  it('returns the stored confirmation without a second booking', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { env } = fixture(settings, { ...order, courier_id: 'steadfast', courier_consignment_id: '45' });
+    const response = await dispatch(input({ orderId, courier: 'steadfast' }), env);
+    expect(await response.json()).toMatchObject({ success: true, consignmentId: '45' });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('passes the selected Pathao city, zone and configured store', async () => {

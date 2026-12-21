@@ -39,7 +39,8 @@ import {
 import AdminLayout from "@/components/admin/AdminLayout";
 import AdminGuard from "@/components/admin/AdminGuard";
 import ManualOrderDialog from "@/components/admin/ManualOrderDialog";
-import CourierSendDialog from "@/components/admin/CourierSendDialog";
+import CourierActions from "@/components/admin/CourierActions";
+import { courierInvoice } from "../../../shared/courierInvoice";
 import CourierRatioChecker from "@/components/admin/CourierRatioChecker";
 import OrderEditDialog from "@/components/admin/OrderEditDialog";
 import InvoicePrint from "@/components/admin/InvoicePrint";
@@ -74,8 +75,6 @@ const AdminOrders = () => {
   const [orderItems, setOrderItems] = useState<any[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
-  const [courierDialogOpen, setCourierDialogOpen] = useState(false);
-  const [selectedOrderForCourier, setSelectedOrderForCourier] = useState<any>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -86,7 +85,7 @@ const AdminOrders = () => {
     try {
       const XLSX = await import("xlsx");
       const exportData = filteredOrders.map((order: any) => ({
-        "Order ID": order.id.slice(0, 8).toUpperCase(),
+        "Order ID": courierInvoice(order.id),
         "Customer Name": order.customer_name,
         "Phone": order.customer_phone,
         "Address": order.customer_address,
@@ -367,7 +366,7 @@ const AdminOrders = () => {
                               />
                             </TableCell>
                             <TableCell className="font-mono text-sm">
-                              #{order.id.slice(0, 8).toUpperCase()}
+                              #{courierInvoice(order.id)}
                             </TableCell>
                             <TableCell>
                               <div>
@@ -434,20 +433,7 @@ const AdminOrders = () => {
                               </Button>
                             </TableCell>
                             <TableCell>
-                              <Button
-                                size="sm"
-                                onClick={() => {
-                                  setSelectedOrderForCourier(order);
-                                  setCourierDialogOpen(true);
-                                }}
-                                title="Send to Courier"
-                                className={order.courier_id 
-                                  ? "bg-green-600 hover:bg-green-700 text-white" 
-                                  : "bg-primary hover:bg-primary/90 text-primary-foreground"}
-                              >
-                                <Truck className="h-4 w-4 mr-1" />
-                                {order.courier_id ? "Sent" : "Send"}
-                              </Button>
+                              <CourierActions order={order} />
                             </TableCell>
                             <TableCell>
                               <Badge className={`${getSourceColor(order.order_source)} text-xs`}>
@@ -469,7 +455,7 @@ const AdminOrders = () => {
             <DialogContent className="max-w-2xl">
               <DialogHeader>
                 <DialogTitle>
-                  Order #{selectedOrder?.id.slice(0, 8).toUpperCase()}
+                  Order #{selectedOrder && courierInvoice(selectedOrder.id)}
                 </DialogTitle>
               </DialogHeader>
               {selectedOrder && (
@@ -646,16 +632,7 @@ const AdminOrders = () => {
                   {/* Courier Send & Actions */}
                   <div className="flex gap-2 flex-wrap">
                     <InvoicePrint order={selectedOrder} items={orderItems} />
-                    <Button
-                      onClick={() => {
-                        setSelectedOrderForCourier(selectedOrder);
-                        setCourierDialogOpen(true);
-                      }}
-                      className={selectedOrder.courier_id ? "bg-green-600 hover:bg-green-700" : "bg-primary hover:bg-primary/90"}
-                    >
-                      <Truck className="h-4 w-4 mr-2" />
-                      {selectedOrder.courier_id ? "Sent to Courier" : "Send to Courier"}
-                    </Button>
+                    <CourierActions order={orders.find(item => item.id === selectedOrder.id) ?? selectedOrder} />
                     <Button
                       variant="destructive"
                       size="sm"
@@ -669,13 +646,6 @@ const AdminOrders = () => {
               )}
             </DialogContent>
           </Dialog>
-
-          {/* Courier Send Dialog */}
-          <CourierSendDialog
-            open={courierDialogOpen}
-            onOpenChange={setCourierDialogOpen}
-            order={selectedOrderForCourier}
-          />
 
           {/* Order Edit Dialog */}
           <OrderEditDialog
