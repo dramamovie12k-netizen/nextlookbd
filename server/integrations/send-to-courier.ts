@@ -1,4 +1,4 @@
-import { Env, HttpError, assert, json, settings } from '../core';
+import { Env, HttpError, assert, json, settings, rateLimit } from '../core';
 
 type Courier = "steadfast" | "pathao";
 
@@ -55,6 +55,8 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   const lock = await env.DB.prepare(`INSERT INTO checkout_guards(key,order_id,expires_at)
     SELECT ?,id,2147483647 FROM orders
     WHERE id=? AND status IN ('pending','confirmed','processing') AND coalesce(courier_id,'')=''
+      AND coalesce(courier_consignment_id,'')='' AND coalesce(courier_tracking_code,'')='' AND courier_sent_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM order_logs WHERE order_id=orders.id AND action='courier_sent')
     ON CONFLICT(key) DO NOTHING RETURNING key`).bind(lockKey,orderId).first();
   assert(lock, "আগে পাঠানোর চেষ্টা হয়েছে। আবার পাঠানোর আগে কুরিয়ার ড্যাশবোর্ডে ইনভয়েসটি যাচাই করুন।", 409);
   const details = {
@@ -110,16 +112,20 @@ function steadfastInvoice(id: string) {
 export async function checkSteadfastInvoice(req: Request, env: Env): Promise<Response> {
   const { orderId } = await req.json<{ orderId?: string }>();
   assert(typeof orderId === "string" && /^[0-9a-f-]{36}$/i.test(orderId), "Invalid order ID");
-  const order = await env.DB.prepare(`SELECT id,status,courier_id,courier_consignment_id,
+  const order = await env.DB.prepare(`SELECT id,status,courier_id,courier_consignment_id,courier_tracking_code,courier_sent_at,
+    EXISTS(SELECT 1 FROM order_logs WHERE order_id=orders.id AND action='courier_sent') AS logged,
     EXISTS(SELECT 1 FROM checkout_guards WHERE key='courier:'||orders.id AND order_id=orders.id) AS locked
-    FROM orders WHERE id=?`).bind(orderId).first<StoredOrder & { locked: number }>();
+    FROM orders WHERE id=?`).bind(orderId).first<StoredOrder & { locked: number; logged: number; courier_sent_at: string | null }>();
   assert(order, "Order not found", 404);
   assert(!order.courier_id || order.courier_id === "steadfast", "অন্য কুরিয়ারের অর্ডার।", 409);
   const invoice = steadfastInvoice(order.id);
   const cid = order.courier_consignment_id;
-  if (!cid && !order.locked && !order.courier_id) {
-    return json({ message: "এই অর্ডারের জন্য সাইটে কোনো বুকিং রেকর্ড নেই।" });
+  if (!cid && !order.locked && !order.courier_id && !order.courier_tracking_code && !order.courier_sent_at && !order.logged) {
+    const ready = ["pending", "confirmed", "processing"].includes(order.status);
+    return json({ ready, invoice, message: ready ? "" : "এই অর্ডারের বর্তমান অবস্থায় কুরিয়ারে পাঠানো যাবে না।" });
   }
+  // Fresh orders never consume a merchant lookup or its rate limit.
+  await rateLimit(env, "steadfast-invoice:" + order.id, 1, 60);
   const headers = steadfastHeaders(await settings(env));
   const path = cid ? "status_by_cid/" + encodeURIComponent(cid) : "status_by_invoice/" + invoice;
   const response = await fetch(steadfastBase + "/" + path, {
@@ -135,7 +141,7 @@ export async function checkSteadfastInvoice(req: Request, env: Env): Promise<Res
   assert(code === 200 && typeof status === "string" && /^[a-z_]{2,60}$/i.test(status)
     && !["unknown", "not_found"].includes(status.toLowerCase()),
     "বুকিং নিশ্চিত হয়নি। আবার পাঠানোর আগে Steadfast ড্যাশবোর্ড দেখুন।", 503);
-  return json({ message: `Steadfast · ${invoice} · ${status}` });
+  return json({ ready: false, invoice, message: `Steadfast · ${invoice} · ${status}` });
 }
 
 export async function verifySteadfast(_request: Request, env: Env): Promise<Response> {

@@ -22,6 +22,7 @@ function fixture(rows = settings, lock = true, stored = { ...order, locked: 0, c
     bind: (...values: unknown[]) => ({
       sql, values,
       first: async () => sql.includes('INSERT INTO checkout_guards') ? (lock ? { key: 'reserved' } : null)
+        : sql.includes('INSERT INTO request_limits') ? { attempts: 1 }
         : sql.includes('FROM orders') ? stored : { setting_value: 'ratio-fixture' },
       all: async () => ({ results: rows }),
       run: async () => ({ success: true }),
@@ -75,7 +76,17 @@ describe('Steadfast invoices', () => {
   it('does not query the merchant for an unsent order', async () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    await checkSteadfastInvoice(input({ orderId }), fixture().env);
+    const result = await checkSteadfastInvoice(input({ orderId }), fixture().env);
+    expect(await result.json()).toMatchObject({ ready: true, invoice: '12D2CC9C' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('blocks a cancelled order without contacting Steadfast', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { env } = fixture(settings, true, { ...order, status: 'cancelled', locked: 0, courier_consignment_id: '' });
+    const result = await checkSteadfastInvoice(input({ orderId }), env);
+    expect(await result.json()).toMatchObject({ ready: false });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -93,14 +104,14 @@ describe('Steadfast invoices', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>', { status: 401 })));
     const { env, prepare } = fixture(settings, true, { ...order, locked: 1, courier_consignment_id: '' });
     await expect(checkSteadfastInvoice(input({ orderId }), env)).rejects.toMatchObject({ status: 409 });
-    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE'))).toBe(false);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(false);
   });
 
   it('does not unlock a duplicate invoice', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 422, errors: { invoice: ['already taken'] } })));
     const { env, prepare } = fixture();
     await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 409 });
-    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE'))).toBe(false);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(false);
   });
 });
 
@@ -137,7 +148,7 @@ describe('courier dispatch', () => {
     const fetch = vi.fn().mockRejectedValue(new TypeError('connection lost'));
     vi.stubGlobal('fetch', fetch);
     await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 502 });
-    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE'))).toBe(false);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('DELETE FROM checkout_guards'))).toBe(false);
     expect(batch).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledOnce();
   });

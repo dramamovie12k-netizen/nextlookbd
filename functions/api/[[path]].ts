@@ -82,7 +82,6 @@ export const onRequest: PagesFunction<Env> = async ({request,env,waitUntil}) => 
           }
           if(name==='check-steadfast-invoice') {
             assert(staff(user),'Staff access required',403);
-            await rateLimit(env,'steadfast-invoice:'+String(input.orderId).slice(0,36).toLowerCase(),1,60);
           }
           if(['send-to-courier','check-courier-ratio'].includes(name))assert(staff(user),'Staff access required',403);
           if(['fb-conversions-api','tiktok-events-api'].includes(name)) {

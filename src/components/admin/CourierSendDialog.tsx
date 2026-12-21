@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/integrations/cloudflare/client";
 import { toast } from "sonner";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 interface CourierSendDialogProps {
   open: boolean;
@@ -38,20 +38,24 @@ const CourierSendDialog = ({ open, onOpenChange, order }: CourierSendDialogProps
   useEffect(() => { setCityId(""); setZoneId(""); }, [order?.id, open]);
   const validPathaoLocation = [cityId, zoneId].every(id => /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)));
 
-  const checkInvoice = async () => {
-    if (!order || sending) return;
-    setSending("checking");
-    try {
-      const { data, error } = await api.functions.invoke("check-steadfast-invoice", { body: { orderId: order.id } });
-      if (error) toast.error(error.status === 429 ? "এক মিনিট পরে আবার যাচাই করুন।" : error.message);
-      else toast.info(data.message);
-    } finally {
-      setSending(null);
-    }
-  };
+  const orderId = order?.id;
+  const invoice = useQuery({
+    queryKey: ["courier-invoice", orderId, order?.courier_id],
+    enabled: open && !!orderId && (!order?.courier_id || order.courier_id === "steadfast"),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchOnMount: "always",
+    queryFn: async () => {
+      const { data, error } = await api.functions.invoke("check-steadfast-invoice", { body: { orderId } });
+      if (error) throw new Error(error.status === 429 ? "এক মিনিট পরে আবার খুলুন।" : error.message);
+      return data as { ready: boolean; invoice: string; message: string };
+    },
+  });
+  const ready = !invoice.isFetching && !invoice.isError && invoice.data?.ready === true;
 
   const handleSendToCourier = async (courier: "steadfast" | "pathao") => {
-    if (!order) return;
+    if (!order || !ready || sending) return;
 
     setSending(courier);
     try {
@@ -63,7 +67,10 @@ const CourierSendDialog = ({ open, onOpenChange, order }: CourierSendDialogProps
         },
       });
 
-      if (error) throw error;
+      if (error) {
+        if (error.status !== 422 && error.status !== 400) void invoice.refetch();
+        throw error;
+      }
 
       if (data.success) {
         toast.success(data.message || `অর্ডার ${courier.toUpperCase()}-এ পাঠানো হয়েছে`);
@@ -100,10 +107,11 @@ const CourierSendDialog = ({ open, onOpenChange, order }: CourierSendDialogProps
           </DialogDescription>
         </DialogHeader>
 
-        {(!alreadySent || order.courier_id === "steadfast") && (
-          <Button type="button" variant="outline" disabled={sending !== null} onClick={checkInvoice}>
-            {sending === "checking" ? "যাচাই হচ্ছে…" : "Steadfast ইনভয়েস যাচাই করুন"}
-          </Button>
+        {(!alreadySent || order.courier_id === "steadfast") && !ready && (
+          <p role="status" className="rounded-lg bg-muted p-3 text-sm">
+            {invoice.isFetching ? "বুকিংয়ের অবস্থা দেখা হচ্ছে…" :
+              invoice.error?.message || invoice.data?.message || "বুকিংয়ের অবস্থা জানা যায়নি।"}
+          </p>
         )}
         {alreadySent ? (
           <div className="bg-muted p-4 rounded-lg text-center">
@@ -140,7 +148,7 @@ const CourierSendDialog = ({ open, onOpenChange, order }: CourierSendDialogProps
             <div className="grid grid-cols-2 gap-3">
               <Button
                 onClick={() => handleSendToCourier("steadfast")}
-                disabled={sending !== null}
+                disabled={!ready || sending !== null}
                 className="h-auto py-4 flex flex-col gap-2 bg-orange-500 hover:bg-orange-600"
               >
                 {sending === "steadfast" ? (
@@ -154,7 +162,7 @@ const CourierSendDialog = ({ open, onOpenChange, order }: CourierSendDialogProps
 
               <Button
                 onClick={() => handleSendToCourier("pathao")}
-                disabled={sending !== null || !validPathaoLocation}
+                disabled={!ready || sending !== null || !validPathaoLocation}
                 className="h-auto py-4 flex flex-col gap-2 bg-red-500 hover:bg-red-600"
               >
                 {sending === "pathao" ? (
