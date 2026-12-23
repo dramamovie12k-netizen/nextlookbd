@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, Truck } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Loader2, MapPin, Package, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/integrations/cloudflare/client";
 import { courierInvoice } from "../../../shared/courierInvoice";
@@ -11,6 +11,8 @@ import { courierInvoice } from "../../../shared/courierInvoice";
 interface Order {
   id: string;
   status: string;
+  customer_name?: string;
+  total_amount?: number;
   courier_id?: string;
   courier_consignment_id?: string;
   courier_tracking_code?: string;
@@ -20,6 +22,7 @@ type Booking = { courier: "steadfast" } | { courier: "pathao"; pathaoCityId: num
 
 export default function CourierActions({ order }: { order: Order }) {
   const client = useQueryClient();
+  const [open, setOpen] = useState(false);
   const [pathaoOpen, setPathaoOpen] = useState(false);
   const [city, setCity] = useState("");
   const [zone, setZone] = useState("");
@@ -38,7 +41,7 @@ export default function CourierActions({ order }: { order: Order }) {
       return data;
     },
     onSuccess: (data, details) => {
-      setPathaoOpen(false);
+      setOpen(false);
       client.setQueryData<Order[]>(["adminOrders"], rows => rows?.map(row => row.id !== order.id ? row : {
         ...row, status: "shipped", courier_id: data.courier || details.courier,
         courier_consignment_id: data.consignmentId, courier_tracking_code: data.trackingCode,
@@ -64,25 +67,60 @@ export default function CourierActions({ order }: { order: Order }) {
   };
   const valid = [city, zone].every(value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)));
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      <Button type="button" size="sm" disabled={busy} onClick={() => send({ courier: "steadfast" })}>
-        {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Truck className="mr-1 h-4 w-4" />}
-        Send to Steadfast
-      </Button>
-      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setPathaoOpen(true)}>Pathao</Button>
-      {pathaoOpen && <Dialog open onOpenChange={setPathaoOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>পাঠাও কুরিয়ার · #{invoice}</DialogTitle>
-            <DialogDescription>ডেলিভারি ঠিকানার City ও Zone ID দিন।</DialogDescription>
-          </DialogHeader>
-          <label>Pathao City ID<Input inputMode="numeric" value={city} onChange={event => setCity(event.target.value)} /></label>
-          <label>Pathao Zone ID<Input inputMode="numeric" value={zone} onChange={event => setZone(event.target.value)} /></label>
-          <Button type="button" disabled={busy || !valid} onClick={() => send({
-            courier: "pathao", pathaoCityId: Number(city), pathaoZoneId: Number(zone),
-          })}>Send to Pathao</Button>
-        </DialogContent>
-      </Dialog>}
-    </div>
+    <Dialog open={open} onOpenChange={next => {
+      setOpen(next);
+      if (!next) {
+        setPathaoOpen(false);
+        setCity("");
+        setZone("");
+      }
+    }}>
+      <DialogTrigger asChild>
+        <Button type="button" size="sm" disabled={busy} className="gap-2">
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Truck className="h-4 w-4" />}
+          Send
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="w-[calc(100%-2rem)] max-w-sm max-h-[90dvh] overflow-y-auto rounded-2xl p-5 sm:rounded-2xl">
+        <DialogHeader className="text-left">
+          <DialogTitle className="flex items-center gap-2">
+            <Truck className="h-5 w-5 text-primary" /> কুরিয়ারে পাঠান
+          </DialogTitle>
+          <DialogDescription>অর্ডার #{invoice} এর জন্য কুরিয়ার বেছে নিন</DialogDescription>
+        </DialogHeader>
+        {order.customer_name && (
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-muted px-4 py-3 text-sm">
+            <span className="min-w-0 break-words font-medium">{order.customer_name}</span>
+            {order.total_amount != null && <span className="shrink-0 font-semibold">COD ৳{order.total_amount}</span>}
+          </div>
+        )}
+        <div className="grid gap-3">
+          <Button type="button" disabled={busy} onClick={() => send({ courier: "steadfast" })}
+            className="h-auto justify-start gap-3 rounded-xl bg-orange-600 p-3 text-white hover:bg-orange-700">
+            <span className="rounded-lg bg-white/20 p-2"><Package className="h-5 w-5" /></span>
+            <span className="text-base font-semibold">Send to Steadfast</span>
+            {booking.isPending && booking.variables.courier === "steadfast"
+              ? <Loader2 className="ml-auto h-5 w-5 animate-spin" /> : <ArrowRight className="ml-auto h-5 w-5" />}
+          </Button>
+          <Button type="button" variant="outline" disabled={busy} aria-expanded={pathaoOpen}
+            onClick={() => setPathaoOpen(value => !value)}
+            className="h-auto justify-start gap-3 rounded-xl border-red-200 p-3 text-red-700 hover:bg-red-50 hover:text-red-800">
+            <span className="rounded-lg bg-red-50 p-2"><MapPin className="h-5 w-5" /></span>
+            <span className="text-base font-semibold">Pathao</span>
+            <ChevronDown className={`ml-auto h-5 w-5 transition-transform ${pathaoOpen ? "rotate-180" : ""}`} />
+          </Button>
+          {pathaoOpen && (
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <label>City ID<Input inputMode="numeric" value={city} onChange={event => setCity(event.target.value)} /></label>
+              <label>Zone ID<Input inputMode="numeric" value={zone} onChange={event => setZone(event.target.value)} /></label>
+              <Button type="button" disabled={busy || !valid} className="col-span-2 bg-red-600 text-white hover:bg-red-700"
+                onClick={() => send({ courier: "pathao", pathaoCityId: Number(city), pathaoZoneId: Number(zone) })}>
+                Send to Pathao
+              </Button>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
