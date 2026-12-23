@@ -92,6 +92,16 @@ export async function handle(req: Request, env: Env): Promise<Response> {
 
 const steadfastBase = "https://portal.packzy.com/api/v1";
 
+// workerd rejects redirect: "error" before sending a request. Do not forward
+// merchant headers or replay a booking at a redirect destination.
+async function steadfastRequest(path: string, init: RequestInit): Promise<Response> {
+  const response = await fetch(steadfastBase + path, { ...init, redirect: "manual" });
+  if (response.status >= 300 && response.status < 400) {
+    throw new HttpError(502, "Steadfast অন্য ঠিকানায় পাঠাতে চেয়েছে। অনুরোধটি অনুসরণ করা হয়নি।");
+  }
+  return response;
+}
+
 function steadfastHeaders(credentials: CourierCredentials) {
   const apiKey = credentials.steadfast_api_key?.trim();
   const secret = credentials.steadfast_secret_key?.trim();
@@ -117,8 +127,8 @@ export async function checkSteadfastInvoice(req: Request, env: Env): Promise<Res
   await rateLimit(env, "steadfast-invoice:" + order.id, 1, 60);
   const headers = steadfastHeaders(await settings(env));
   const path = cid ? "status_by_cid/" + encodeURIComponent(cid) : "status_by_invoice/" + invoice;
-  const response = await fetch(steadfastBase + "/" + path, {
-    method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(10_000),
+  const response = await steadfastRequest("/" + path, {
+    method: "GET", headers, signal: AbortSignal.timeout(10_000),
   }).catch(() => null);
   assert(response, "Steadfast-এ পৌঁছানো যায়নি। পুনরায় বুকিং করবেন না।", 503);
   const result = await response.json().catch(() => null) as {status?: number | string; delivery_status?: string} | null;
@@ -138,8 +148,8 @@ export async function verifySteadfast(_request: Request, env: Env): Promise<Resp
   const signal = AbortSignal.timeout(10_000);
   let response: Response;
   try {
-    response = await fetch(steadfastBase + "/get_balance", {
-      method: "GET", headers, redirect: "error", signal,
+    response = await steadfastRequest("/get_balance", {
+      method: "GET", headers, signal,
     });
   } catch {
     throw new HttpError(503, signal.aborted
@@ -177,9 +187,8 @@ async function sendToSteadfast(
   }
 ) {
   const signal = AbortSignal.timeout(25_000);
-  const response = await fetch(steadfastBase + "/create_order", {
+  const response = await steadfastRequest("/create_order", {
     method: "POST",
-    redirect: "error",
     signal,
     headers: steadfastHeaders(credentials),
     body: JSON.stringify({
@@ -190,7 +199,8 @@ async function sendToSteadfast(
       cod_amount: data.codAmount,
       note: data.note || "",
     }),
-  }).catch(() => {
+  }).catch(error => {
+    if (error instanceof HttpError) throw error;
     throw new HttpError(502, signal.aborted
       ? "২৫ সেকেন্ডে Steadfast উত্তর দেয়নি। আবার পাঠানোর আগে ইনভয়েস যাচাই করুন।"
       : "Steadfast-এর সঙ্গে সংযোগ ব্যর্থ হয়েছে। আবার পাঠানোর আগে ইনভয়েস যাচাই করুন।");

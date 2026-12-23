@@ -41,7 +41,7 @@ describe('Steadfast connection check', () => {
     expect(await response.json()).toEqual({ success: true });
     expect(fetch).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledWith('https://portal.packzy.com/api/v1/get_balance',
-      expect.objectContaining({ method: 'GET', redirect: 'error' }));
+      expect.objectContaining({ method: 'GET', redirect: 'manual' }));
     expect(batch).not.toHaveBeenCalled();
   });
 
@@ -122,12 +122,22 @@ describe('courier dispatch', () => {
     const result = await dispatch(input({ orderId, courier: 'steadfast', codAmount: 1, recipientName: 'Ignored' }), env);
     expect(result.status).toBe(200);
     expect(fetch).toHaveBeenCalledWith('https://portal.packzy.com/api/v1/create_order', expect.objectContaining({
-      method: 'POST', redirect: 'error',
+      method: 'POST', redirect: 'manual',
       headers: expect.objectContaining({ 'Api-Key': 'test-key', 'Secret-Key': 'test-secret', Accept: 'application/json' }),
     }));
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ invoice: '12D2CC9C', cod_amount: 500, recipient_name: 'Customer fixture' });
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch.mock.calls[0][0]).toHaveLength(2);
+  });
+
+  it('never follows a booking redirect or saves a redirected response', async () => {
+    const { env, batch } = fixture();
+    const fetch = vi.fn().mockResolvedValue(Response.redirect('https://other.example/', 307));
+    vi.stubGlobal('fetch', fetch);
+    await expect(dispatch(input({ orderId, courier: 'steadfast' }), env)).rejects.toMatchObject({ status: 502 });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://portal.packzy.com/api/v1/create_order',
+      expect.objectContaining({ redirect: 'manual' }));
+    expect(batch).not.toHaveBeenCalled();
   });
 
   it.each([401, 403, 404, 405, 413, 415, 422, 429, 502])('handles Steadfast HTTP %i without resubmitting', async status => {
